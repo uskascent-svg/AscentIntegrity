@@ -7,6 +7,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+from botocore.exceptions import ClientError
 
 from app import checkpoint_retention as retention
 from app.config import settings
@@ -30,7 +31,9 @@ class FakeObjectLockS3:
         return {"VersionId": version}
 
     def head_object(self, **kwargs):
-        item = self.objects[(kwargs["Key"], kwargs.get("VersionId", "version-1"))]
+        item = self.objects.get((kwargs["Key"], kwargs.get("VersionId", "version-1")))
+        if item is None:
+            raise ClientError({"Error": {"Code": "404"}, "ResponseMetadata": {"HTTPStatusCode": 404}}, "HeadObject")
         return {
             "VersionId": kwargs.get("VersionId", "version-1"),
             "Metadata": item["metadata"],
