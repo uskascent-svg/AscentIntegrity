@@ -44,7 +44,7 @@ aws s3api get-bucket-versioning --bucket YOUR-UNIQUE-CHECKPOINT-BUCKET
 aws s3api get-object-lock-configuration --bucket YOUR-UNIQUE-CHECKPOINT-BUCKET
 ```
 
-The application also sets explicit COMPLIANCE retention on each uploaded version. Use a dedicated bucket and a least-privilege IAM role. The runtime role needs permission to put objects with retention, inspect object versions/retention, read exact object versions, and extend retention when needed. Do not grant delete-object or governance-bypass permissions. Review the final IAM policy with the storage administrator.
+The application also sets explicit COMPLIANCE retention on each uploaded version. Use a dedicated bucket and a least-privilege IAM role. The runtime role needs permission to put objects with retention, inspect object versions/retention and read exact object versions. Do not grant delete-object or governance-bypass permissions. Review the final IAM policy with the storage administrator.
 
 S3-compatible providers must support the Object Lock APIs used here: PutObject with ObjectLockMode/RetainUntilDate, HeadObject, GetObject, and PutObjectRetention. A generic object store without immutable retention is not an acceptable substitute.
 
