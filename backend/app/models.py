@@ -84,3 +84,23 @@ class CustodyTransfer(Base):
     status: Mapped[str]=mapped_column(String(20),default="pending")
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
     resolved_at: Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
+
+ 
+class CustodyCheckpointRetention(Base):
+    __tablename__ = "custody_checkpoint_retention"
+    __table_args__ = (
+        UniqueConstraint("evidence_id", "head_hash", name="uq_checkpoint_evidence_head"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
+    evidence_id: Mapped[str] = mapped_column(ForeignKey("evidence.id"), index=True)
+    event_count: Mapped[int] = mapped_column()
+    head_hash: Mapped[str] = mapped_column(String(64))
+    object_key: Mapped[str] = mapped_column(String(1024), unique=True)
+    object_version_id: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    object_sha256: Mapped[str] = mapped_column(String(64))
+    retention_mode: Mapped[str] = mapped_column(String(16), default="COMPLIANCE")
+    retain_until: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    status: Mapped[str] = mapped_column(String(24), default="retained")
+    last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
