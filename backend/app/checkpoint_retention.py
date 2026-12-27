@@ -15,6 +15,12 @@ from app.custody_export import create_signed_checkpoint, verify_signed_checkpoin
 from app.models import AuditEvent, CustodyCheckpointRetention, CustodyEvent, Evidence
 
 
+def _utc(value):
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def s3_client():
     kwargs = {"region_name": settings.checkpoint_s3_region}
     if settings.checkpoint_s3_endpoint_url:
@@ -204,7 +210,7 @@ def verify_retained_checkpoint(db: Session, record: CustodyCheckpointRetention, 
             raise ValueError("Checkpoint identity or chain head does not match its retention receipt")
         mode = response.get("ObjectLockMode")
         locked_until = response.get("ObjectLockRetainUntilDate")
-        if mode != "COMPLIANCE" or not locked_until or locked_until < record.retain_until:
+        if mode != "COMPLIANCE" or not locked_until or _utc(locked_until) < _utc(record.retain_until):
             raise ValueError("Object Lock COMPLIANCE retention is missing or shorter than the recorded policy")
         record.status = "verified"
         record.last_verified_at = datetime.now(timezone.utc)
