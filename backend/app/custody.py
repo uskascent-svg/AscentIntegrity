@@ -15,6 +15,16 @@ def _canonical(payload):
     return json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
+def _timestamp(value):
+    # SQLite drops timezone metadata for DateTime(timezone=True); normalize
+    # both naive UTC round-trips and aware PostgreSQL timestamps identically.
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=timezone.utc)
+    else:
+        value = value.astimezone(timezone.utc)
+    return value.isoformat()
+
+
 def append_custody_event(db: Session, *, evidence_id: str, action: str,
                          actor_id: str, from_custodian_id=None,
                          to_custodian_id=None, reason: str = "",
@@ -46,7 +56,7 @@ def append_custody_event(db: Session, *, evidence_id: str, action: str,
         "reason": reason,
         "detail": detail or {},
         "previous_hash": previous_hash,
-        "created_at": created_at.isoformat(),
+        "created_at": _timestamp(created_at),
     }
     event_hash = hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
     event = CustodyEvent(
@@ -97,7 +107,7 @@ def verify_custody_chain(events):
             "reason": event.reason,
             "detail": detail,
             "previous_hash": event.previous_hash,
-            "created_at": event.created_at.isoformat(),
+            "created_at": _timestamp(event.created_at),
         }
         observed = hashlib.sha256(_canonical(payload).encode("utf-8")).hexdigest()
         if observed != event.event_hash:
