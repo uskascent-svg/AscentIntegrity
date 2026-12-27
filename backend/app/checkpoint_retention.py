@@ -1,4 +1,5 @@
 """S3 Object Lock-backed retention and verification for signed custody checkpoints."""
+import base64
 import hashlib
 import json
 from datetime import datetime, timedelta, timezone
@@ -21,7 +22,6 @@ def s3_client():
     if settings.checkpoint_s3_access_key_id:
         kwargs["aws_access_key_id"] = settings.checkpoint_s3_access_key_id
         kwargs["aws_secret_access_key"] = settings.checkpoint_s3_secret_access_key
-    # When explicit keys are absent, boto3 uses the runtime's IAM/workload role.
     return boto3.client("s3", **kwargs)
 
 
@@ -32,6 +32,8 @@ def _manifest(evidence, events, integrity):
         "case_reference": evidence.case_reference,
         "evidence_sha256": evidence.sha256,
         "current_custodian_id": evidence.current_custodian_id,
+        # Stable for a given chain head, so a retry after an upload/DB crash
+        # produces byte-identical signed content at the deterministic object key.
         "generated_at": events[-1].created_at.isoformat(),
         "event_count": len(events),
         "head_hash": integrity["head_hash"],
@@ -89,6 +91,7 @@ def retain_checkpoint(db: Session, evidence: Evidence, client=None):
     integrity = verify_custody_chain(events)
     if not integrity["valid"] or not events:
         raise ValueError(f"Custody chain is invalid or empty for evidence {evidence.id}")
+
     existing_record = db.scalar(select(CustodyCheckpointRetention).where(
         CustodyCheckpointRetention.evidence_id == evidence.id,
         CustodyCheckpointRetention.head_hash == integrity["head_hash"],
@@ -97,9 +100,12 @@ def retain_checkpoint(db: Session, evidence: Evidence, client=None):
         return {"status": "already_retained", "record_id": existing_record.id,
                 "object_key": existing_record.object_key}
 
-    manifest = _manifest(evidence, events, integrity)
-    envelope = create_signed_checkpoint(manifest, settings.custody_signing_private_key)
-    payload = json.dumps(envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+    envelope = create_signed_checkpoint(
+        _manifest(evidence, events, integrity), settings.custody_signing_private_key
+    )
+    payload = json.dumps(
+        envelope, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+    ).encode("utf-8")
     object_sha256 = hashlib.sha256(payload).hexdigest()
     key = f"{settings.checkpoint_s3_prefix.strip('/')}/{evidence.id}/{integrity['head_hash']}.json"
     retain_until = datetime.now(timezone.utc) + timedelta(days=settings.checkpoint_retention_days)
@@ -110,21 +116,20 @@ def retain_checkpoint(db: Session, evidence: Evidence, client=None):
         if not version_id:
             raise RuntimeError("Checkpoint bucket must have versioning and Object Lock enabled")
         existing_body, object_response = _read_object(client, key, version_id)
-        existing_sha = hashlib.sha256(existing_body).hexdigest()
-        if existing_sha != object_sha256:
+        if hashlib.sha256(existing_body).hexdigest() != object_sha256:
             raise RuntimeError("An immutable object already exists at the checkpoint key with different bytes")
-        if not verify_signed_checkpoint(json.loads(existing_body), settings.custody_signing_public_key):
+        existing_envelope = json.loads(existing_body)
+        if not verify_signed_checkpoint(existing_envelope, settings.custody_signing_public_key):
             raise RuntimeError("Existing retained checkpoint failed independent signature/chain verification")
+        if (existing_envelope["manifest"]["evidence_id"] != evidence.id
+                or existing_envelope["manifest"]["head_hash"] != integrity["head_hash"]):
+            raise RuntimeError("Existing immutable object does not match the expected evidence and chain head")
         mode = object_response.get("ObjectLockMode") or head.get("ObjectLockMode")
         locked_until = object_response.get("ObjectLockRetainUntilDate") or head.get("ObjectLockRetainUntilDate")
         if mode != "COMPLIANCE" or not locked_until:
             raise RuntimeError("Existing checkpoint object is not protected by COMPLIANCE retention")
-        if locked_until < retain_until:
-            client.put_object_retention(
-                Bucket=settings.checkpoint_s3_bucket, Key=key, VersionId=version_id,
-                Retention={"Mode": "COMPLIANCE", "RetainUntilDate": retain_until},
-            )
-        retain_until = max(locked_until, retain_until)
+        # Reuse the original immutable deadline; retries must not slide retention.
+        retain_until = locked_until
     else:
         response = client.put_object(
             Bucket=settings.checkpoint_s3_bucket,
@@ -135,7 +140,7 @@ def retain_checkpoint(db: Session, evidence: Evidence, client=None):
                       "chain-head": integrity["head_hash"]},
             ObjectLockMode="COMPLIANCE",
             ObjectLockRetainUntilDate=retain_until,
-            ChecksumSHA256=__import__("base64").b64encode(bytes.fromhex(object_sha256)).decode("ascii"),
+            ChecksumSHA256=base64.b64encode(bytes.fromhex(object_sha256)).decode("ascii"),
         )
         version_id = response.get("VersionId")
         if not version_id:
@@ -143,8 +148,10 @@ def retain_checkpoint(db: Session, evidence: Evidence, client=None):
         head = client.head_object(
             Bucket=settings.checkpoint_s3_bucket, Key=key, VersionId=version_id
         )
-        if head.get("ObjectLockMode") != "COMPLIANCE":
-            raise RuntimeError("S3 did not confirm COMPLIANCE object retention")
+        if (head.get("ObjectLockMode") != "COMPLIANCE"
+                or not head.get("ObjectLockRetainUntilDate")
+                or head["ObjectLockRetainUntilDate"] < retain_until):
+            raise RuntimeError("S3 did not confirm the requested COMPLIANCE retention deadline")
 
     record = CustodyCheckpointRetention(
         evidence_id=evidence.id, event_count=len(events), head_hash=integrity["head_hash"],
@@ -187,8 +194,7 @@ def verify_retained_checkpoint(db: Session, record: CustodyCheckpointRetention, 
     client = client or s3_client()
     try:
         body, response = _read_object(client, record.object_key, record.object_version_id)
-        observed_sha = hashlib.sha256(body).hexdigest()
-        if observed_sha != record.object_sha256:
+        if hashlib.sha256(body).hexdigest() != record.object_sha256:
             raise ValueError("Retained object SHA-256 does not match the database receipt")
         envelope = json.loads(body)
         if not verify_signed_checkpoint(envelope, settings.custody_signing_public_key):
