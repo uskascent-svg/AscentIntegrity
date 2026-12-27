@@ -21,6 +21,9 @@ Preserve and demonstrate the integrity, custody history, and accountability of d
 - Two-party custody transfer: current holder requests, designated active recipient accepts or declines, and custody changes only after acceptance.
 - Per-evidence ordered journal with canonical JSON payloads, previous-event hash, and SHA-256 event hash.
 - Chain verification detects modified payloads, broken links, reordered events, and missing sequence numbers.
+- Scheduled retention uploads signed snapshots to S3 Object Lock COMPLIANCE mode and records exact object version IDs and retention deadlines.
+- A separate scheduled verifier re-downloads each exact version, checks its SHA-256 receipt, pinned Ed25519 signature, every event hash, chain head, and Object Lock retention metadata.
+- Retention and verification failures are persisted to the audit log and cause the CLI jobs to exit non-zero for scheduler alerting.
 - Production configuration rejects the built-in development signing secret, enabled development registration, wildcard CORS, and non-HTTPS browser origins.
 - Certificate issuance requires local byte verification and a confirmed configured blockchain anchor.
 
@@ -47,7 +50,7 @@ A release must not be called production-ready until:
 - Database migrations are tested against supported PostgreSQL versions.
 - Storage is private, encrypted, versioned, retention-protected, and restore-tested.
 - Authentication uses managed identity, MFA, key rotation, and abuse controls.
-- Audit checkpoints are signed and retained outside the primary database.
+- Audit checkpoints are signed, retained outside the primary database in Object Lock COMPLIANCE mode, and independently verified on a schedule.
 - Upload scanning and parser isolation are enabled.
 - Threat modeling, dependency scanning, SAST, DAST, penetration testing, and incident-response exercises are complete.
 - Monitoring, alerting, backups, recovery objectives, privacy retention, and operational runbooks are approved.
