@@ -14,6 +14,7 @@ Cybersecurity-focused evidence integrity platform: secure evidence intake, SHA-2
 - Per-evidence append-only custody journal with sequence numbers, canonical event serialization, SHA-256 hash links and a chain-verification endpoint. Ingestion, transfer decisions, verification, anchoring and certificate issuance are journaled.
 - Solidity `EvidenceAnchor` contract and Web3 JSON-RPC integration. Anchoring uses a transaction, waits for a receipt, then reads the contract back.
 - Certificate endpoint refuses issuance unless stored bytes match the intake digest and the configured chain confirms the matching digest.
+- Scheduled S3 Object Lock COMPLIANCE retention of signed custody checkpoints, with immutable object-version receipts and a separate verification job.
 - Initial backend, frontend and contract CI jobs.
 
 This is a development scaffold, not a production-ready forensic platform. Review limitations below before using it with real evidence.
@@ -104,15 +105,26 @@ python -m scripts.verify_custody_checkpoint checkpoint.json --trusted-public-key
 
 The verifier checks the Ed25519 signature, pinned key identity, event sequence, previous-hash links, each event hash, and the manifest head hash.
 
+## Automated external checkpoint retention
+
+See [External checkpoint retention and verification](docs/EXTERNAL_CHECKPOINT_RETENTION.md) for S3 Object Lock bucket setup, IAM requirements, application configuration, and scheduler setup. Run from the backend directory:
+
+```bash
+python -m scripts.retain_custody_checkpoints
+python -m scripts.verify_retained_checkpoints
+```
+
+Schedule retention and verification separately. Both commands return a non-zero exit code when any evidence item fails. The application does not provision the cloud bucket, IAM role, scheduler, or alerting; those deployment steps must be completed and tested in the target account.
+
 ## Security and known limitations
 
 - Development registration must be disabled outside local development.
 - Evidence access is current-custodian-scoped: users can list and access evidence currently assigned to them; administrators can access records across users. Audit events are visible to their actor, while administrators can review all events. Case-level team memberships and delegated custody roles are not implemented yet. This is an initial ownership boundary, not a complete multi-tenant authorization model.
 - Local filesystem storage is not immutable storage. Use private versioned object storage/object lock and independent backups in production.
-- The custody hash chain detects partial record edits, reordering and missing events. The signed checkpoint endpoint exports a complete Ed25519-signed snapshot; verifiers must pin its public key through an independent trusted channel. A database administrator able to rewrite the complete chain before checkpointing can recompute hashes; production requires checkpoints copied to independently controlled WORM/object-lock storage.
+- The custody hash chain detects partial record edits, reordering and missing events. The signed checkpoint endpoint exports a complete Ed25519-signed snapshot; verifiers must pin its public key through an independent trusted channel. A database administrator able to rewrite the complete chain before checkpointing can recompute hashes; the retention worker can copy checkpoints to an S3 Object Lock COMPLIANCE bucket, but the target bucket, workload identity, independent public-key distribution, scheduler, and alerting still require deployment configuration and acceptance testing.
 - The custody transfer workflow is a first release: organizational case membership, delegated roles, multi-party approvals, transfer expiry and notification delivery are not yet implemented.
 - JWT signing secret and blockchain signer are development settings; production requires managed secrets, OIDC/MFA, key rotation and least privilege.
-- File upload scanning, isolated parser workers, rate limiting, managed signing-key lifecycle/rotation, case-level membership, multi-party custody approval, and automated off-site checkpoint retention remain future work.
+- File upload scanning, isolated parser workers, rate limiting, managed signing-key lifecycle/rotation, case-level membership, and multi-party custody approval remain future work. Automated off-site checkpoint retention is implemented as scheduled S3 Object Lock jobs; actual production configuration, alerting, and independent recovery testing remain deployment tasks.
 - Blockchain outage, missing configuration or read-back errors must remain incomplete/unavailable—not be represented as verified.
 - A blockchain anchor confirms a digest was recorded on that chain. It does not independently prove who originally created a document or whether the document's claims are true.
 
