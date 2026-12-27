@@ -130,6 +130,19 @@ def certificate(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get
     db.commit()
     return {"certificate_id":cid,"evidence_id":item.id,"sha256":item.sha256,"issued_at":now,"status":"VERIFIED","statement":"Integrity checks passed for this evidence version at issuance time. This is not factual-truth certification.","checks":{"sha256":"passed","stored_object":"matched","blockchain_anchor":"confirmed"}}
 
+
+@app.get("/api/v1/custody/transfers/incoming")
+def list_incoming_transfers(db: Session = Depends(get_db),
+                            user: User = Depends(get_current_user)):
+    transfers = db.scalars(select(CustodyTransfer).where(
+        CustodyTransfer.to_user_id == user.id,
+        CustodyTransfer.status == "pending"
+    ).order_by(CustodyTransfer.created_at.asc()).limit(100))
+    return [{"transfer_id":t.id,"evidence_id":t.evidence_id,
+             "from_user_id":t.from_user_id,"to_user_id":t.to_user_id,
+             "reason":t.reason,"status":t.status,"created_at":t.created_at}
+            for t in transfers]
+
 @app.post("/api/v1/evidence/{evidence_id}/custody/transfers", status_code=201)
 def request_custody_transfer(evidence_id: str, payload: TransferIn,
                              db: Session = Depends(get_db),
