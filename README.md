@@ -86,7 +86,7 @@ Run a local node with `npx hardhat node`. Deploy the contract to that local netw
 ## Security and known limitations
 
 - Development registration must be disabled outside local development.
-- This initial release does **not** implement case-level tenant memberships; authenticated users can list/read each other's evidence metadata. Do not use real sensitive evidence until authorization is implemented and tested.
+- Evidence access is uploader-scoped: users can list and access only evidence they uploaded; administrators can access records across users. Audit events are visible to their actor, while administrators can review all events. Case-level team memberships and delegated custody roles are not implemented yet. This is an initial ownership boundary, not a complete multi-tenant authorization model.
 - Local filesystem storage is not immutable storage. Use private versioned object storage/object lock and independent backups in production.
 - JWT signing secret and blockchain signer are development settings; production requires managed secrets, OIDC/MFA, key rotation and least privilege.
 - File upload scanning, isolated parser workers, signed manifests, ML-DSA-65 signing, rate limiting, robust key management, custody transfer workflows, and external tamper-evident audit export remain future work.
