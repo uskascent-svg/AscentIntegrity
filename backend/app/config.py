@@ -1,3 +1,7 @@
+import base64
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
@@ -45,6 +49,21 @@ class Settings(BaseSettings):
                 raise ValueError("Checkpoint retention requires signing private and independently pinned public keys")
             if not 1 <= self.checkpoint_retention_days <= 36500:
                 raise ValueError("CHECKPOINT_RETENTION_DAYS must be between 1 and 36500")
+            if bool(self.checkpoint_s3_access_key_id) != bool(self.checkpoint_s3_secret_access_key):
+                raise ValueError("Both CHECKPOINT_S3_ACCESS_KEY_ID and CHECKPOINT_S3_SECRET_ACCESS_KEY must be set together")
+            try:
+                private_raw = base64.b64decode(self.custody_signing_private_key, validate=True)
+                public_raw = base64.b64decode(self.custody_signing_public_key, validate=True)
+                if len(private_raw) != 32 or len(public_raw) != 32:
+                    raise ValueError("Ed25519 keys must decode to 32 bytes")
+                derived_public = Ed25519PrivateKey.from_private_bytes(private_raw).public_key().public_bytes(
+                    encoding=serialization.Encoding.Raw,
+                    format=serialization.PublicFormat.Raw,
+                )
+                if derived_public != public_raw:
+                    raise ValueError("CUSTODY_SIGNING_PUBLIC_KEY does not match CUSTODY_SIGNING_PRIVATE_KEY")
+            except Exception as exc:
+                raise ValueError(f"Invalid custody checkpoint Ed25519 key configuration: {exc}") from exc
         return self
 
 settings = Settings()
