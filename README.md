@@ -92,6 +92,18 @@ npx hardhat test
 
 Run a local node with `npx hardhat node`. Deploy the contract to that local network with a Hardhat deployment script before using `POST /api/v1/evidence/{id}/anchor`. The contract stores digests and opaque IDs only; do not put personal data or evidence contents on-chain.
 
+## Signed custody checkpoints
+
+Set `CUSTODY_SIGNING_PRIVATE_KEY` to a base64-encoded 32-byte Ed25519 private seed supplied by a secret manager. Never commit the real key. The export endpoint returns the signed manifest, key ID, and public key. The public key in the envelope is for discovery only: obtain and pin the trusted public key through a separate channel.
+
+Save the API response as `checkpoint.json`, then verify it offline from the `backend/` directory:
+
+```bash
+python -m scripts.verify_custody_checkpoint checkpoint.json --trusted-public-key BASE64_PUBLIC_KEY
+```
+
+The verifier checks the Ed25519 signature, pinned key identity, event sequence, previous-hash links, each event hash, and the manifest head hash.
+
 ## Security and known limitations
 
 - Development registration must be disabled outside local development.
