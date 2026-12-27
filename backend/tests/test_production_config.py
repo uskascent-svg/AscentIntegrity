@@ -5,7 +5,7 @@ from app.config import Settings
 
 def test_production_rejects_default_signing_secret():
     with pytest.raises(ValidationError):
-        Settings(app_env="production", allow_dev_registration=False,
+        Settings(app_env="production", secret_key="unsafe-development-secret-change-before-use", allow_dev_registration=False,
                  cors_origins="https://integrity.example")
 
 
