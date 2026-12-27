@@ -11,7 +11,7 @@ Preserve and demonstrate the integrity, custody history, and accountability of d
 3. **Database:** stores evidence metadata, users, transfer state, and the custody journal. Database administrators are privileged and remain in the threat model.
 4. **Evidence storage:** private object bytes. Local filesystem storage is a development implementation, not immutable production storage.
 5. **Blockchain RPC and contract:** optional external digest anchor. RPC availability and chain finality are separate from local integrity.
-6. **Independent auditor:** can retrieve an export and independently recompute hashes when a supported export format is implemented.
+6. **Independent auditor:** can retrieve a versioned JSON checkpoint and independently verify its Ed25519 signature and event chain using a separately pinned public key.
 
 ## Current controls
 
@@ -38,7 +38,7 @@ Preserve and demonstrate the integrity, custody history, and accountability of d
 | Storage loss or ransomware | Not production-hardened | Encrypted object storage, immutable backups, restore drills and disaster recovery objectives |
 | Blockchain outage or reorg | Errors are surfaced as incomplete/unavailable | Confirmation policy, retry queue, finality policy and monitored RPC failover |
 | Secrets exposed | Basic environment settings | Managed secret store, key rotation, no secrets in repository or build logs |
-| Audit export tampering | Not implemented | Signed, reproducible export bundle with manifest and verification utility |
+| Audit export tampering | Signed Ed25519 checkpoint API; offline verification helper and tests | Configure key management, publish/pin public keys independently, retain checkpoint copies in WORM storage, and provide a packaged offline verifier |
 
 ## Production acceptance gates
 
