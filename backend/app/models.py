@@ -26,6 +26,7 @@ class Evidence(Base):
     sha256: Mapped[str]=mapped_column(String(64),index=True)
     storage_key: Mapped[str]=mapped_column(String(80),unique=True)
     uploaded_by: Mapped[str]=mapped_column(ForeignKey("users.id"))
+    current_custodian_id: Mapped[str]=mapped_column(ForeignKey("users.id"),index=True)
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
     status: Mapped[str]=mapped_column(String(24),default="stored")
 class EvidenceVersion(Base):
@@ -56,3 +57,29 @@ class BlockchainAnchor(Base):
     tx_hash: Mapped[str|None]=mapped_column(String(80),nullable=True)
     block_number: Mapped[int|None]=mapped_column(nullable=True)
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
+
+class CustodyEvent(Base):
+    __tablename__="custody_events"
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=lambda:str(uuid.uuid4()))
+    evidence_id: Mapped[str]=mapped_column(ForeignKey("evidence.id"),index=True)
+    sequence_number: Mapped[int]=mapped_column()
+    action: Mapped[str]=mapped_column(String(40))
+    actor_id: Mapped[str]=mapped_column(ForeignKey("users.id"))
+    from_custodian_id: Mapped[str|None]=mapped_column(ForeignKey("users.id"),nullable=True)
+    to_custodian_id: Mapped[str|None]=mapped_column(ForeignKey("users.id"),nullable=True)
+    reason: Mapped[str]=mapped_column(Text,default="")
+    detail: Mapped[str]=mapped_column(Text,default="{}")
+    previous_hash: Mapped[str]=mapped_column(String(64))
+    event_hash: Mapped[str]=mapped_column(String(64),unique=True)
+    created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
+class CustodyTransfer(Base):
+    __tablename__="custody_transfers"
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=lambda:str(uuid.uuid4()))
+    evidence_id: Mapped[str]=mapped_column(ForeignKey("evidence.id"),index=True)
+    from_user_id: Mapped[str]=mapped_column(ForeignKey("users.id"))
+    to_user_id: Mapped[str]=mapped_column(ForeignKey("users.id"))
+    requested_by: Mapped[str]=mapped_column(ForeignKey("users.id"))
+    reason: Mapped[str]=mapped_column(Text)
+    status: Mapped[str]=mapped_column(String(20),default="pending")
+    created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
+    resolved_at: Mapped[datetime|None]=mapped_column(DateTime(timezone=True),nullable=True)
