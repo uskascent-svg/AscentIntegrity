@@ -104,6 +104,16 @@ def test_checkpoint_is_retained_and_independently_verified(monkeypatch):
         record = db.query(CustodyCheckpointRetention).one()
         assert record.retention_mode == "COMPLIANCE"
         assert record.object_version_id == "version-1"
+        first_deadline = record.retain_until
+        assert retention.retain_checkpoint(db, evidence, s3)["status"] == "already_retained"
+
+        # Simulate a crash after object upload but before the DB receipt commit.
+        db.delete(record)
+        db.commit()
+        retried = retention.retain_checkpoint(db, evidence, s3)
+        assert retried["status"] == "retained"
+        record = db.query(CustodyCheckpointRetention).one()
+        assert record.retain_until == first_deadline
 
         verified = retention.verify_retained_checkpoint(db, record, s3)
         assert verified["status"] == "verified"
