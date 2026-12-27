@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     blockchain_rpc_url: str = ""
     blockchain_contract_address: str = ""
     blockchain_private_key: str = ""
+    custody_signing_private_key: str = ""  # Base64-encoded 32-byte Ed25519 seed; keep in a secret manager.
     model_config = SettingsConfigDict(env_file="../.env", extra="ignore")
 
     @model_validator(mode="after")
