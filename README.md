@@ -64,7 +64,7 @@ Requirements: Docker Compose, Python 3.11+, Node.js 20+.
 | POST | `/api/v1/evidence/{id}/verify` | Re-hash stored object and check configured anchor |
 | POST | `/api/v1/evidence/{id}/anchor` | Submit digest to configured blockchain contract |
 | GET | `/api/v1/evidence/{id}/certificate` | Issue integrity certificate only when checks pass |
-| POST | `/api/v1/evidence/{id}/custody/transfers` | Request custody transfer to an active user |
+| GET | `/api/v1/custody/transfers/incoming` | List pending transfers awaiting the authenticated user |\n| POST | `/api/v1/evidence/{id}/custody/transfers` | Request custody transfer to an active user |
 | POST | `/api/v1/evidence/{id}/custody/transfers/{transfer_id}/accept` | Recipient accepts and becomes current custodian |
 | POST | `/api/v1/evidence/{id}/custody/transfers/{transfer_id}/decline` | Recipient declines; current custody is unchanged |
 | GET | `/api/v1/evidence/{id}/custody` | Read custody history and current chain-integrity result |
