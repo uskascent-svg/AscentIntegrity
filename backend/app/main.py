@@ -55,17 +55,23 @@ def evidence_out(i):
     return {"id":i.id,"case_reference":i.case_reference,"filename":i.filename,"media_type":i.media_type,"byte_size":i.byte_size,"sha256":i.sha256,"status":i.status,"created_at":i.created_at}
 @app.get("/api/v1/evidence")
 def list_evidence(db:Session=Depends(get_db),user:User=Depends(get_current_user)):
-    return [evidence_out(i) for i in db.scalars(select(Evidence).order_by(Evidence.created_at.desc()).limit(200))]
-def get_item(eid,db):
+    query=select(Evidence).order_by(Evidence.created_at.desc()).limit(200)
+    if user.role != UserRole.admin:
+        query=query.where(Evidence.uploaded_by==user.id)
+    return [evidence_out(i) for i in db.scalars(query)]
+def get_item(eid,db,user):
     item=db.get(Evidence,eid)
-    if not item: raise HTTPException(404,"Evidence not found")
+    # Evidence is private to its uploader. Only administrators can access
+    # records across users. Return 404 for out-of-scope IDs to avoid disclosure.
+    if not item or (user.role != UserRole.admin and item.uploaded_by != user.id):
+        raise HTTPException(404,"Evidence not found")
     return item
 @app.get("/api/v1/evidence/{evidence_id}")
 def get_evidence(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
-    return evidence_out(get_item(evidence_id,db))
+    return evidence_out(get_item(evidence_id,db,user))
 @app.post("/api/v1/evidence/{evidence_id}/anchor")
 def anchor_evidence(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
-    item=get_item(evidence_id,db)
+    item=get_item(evidence_id,db,user)
     if not blockchain_configured():
         raise HTTPException(503,"Blockchain is not configured. Set RPC URL, deployed contract address and signing key.")
     existing=db.scalar(select(BlockchainAnchor).where(BlockchainAnchor.evidence_id==item.id,BlockchainAnchor.status=="confirmed"))
@@ -83,7 +89,7 @@ def anchor_evidence(evidence_id:str,db:Session=Depends(get_db),user:User=Depends
     return {"evidence_id":item.id,"sha256":item.sha256,"status":"confirmed","tx_hash":tx_hash,"block_number":block_number,"statement":"The configured chain accepted this digest. This does not prove factual truth or lawful provenance."}
 @app.post("/api/v1/evidence/{evidence_id}/verify")
 def verify(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
-    item=get_item(evidence_id,db);path=Path(settings.storage_root).resolve()/item.storage_key
+    item=get_item(evidence_id,db,user);path=Path(settings.storage_root).resolve()/item.storage_key
     observed=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
     integrity="VERIFIED" if observed==item.sha256 else "FAILED"
     anchor=db.scalar(select(BlockchainAnchor).where(BlockchainAnchor.evidence_id==item.id).order_by(BlockchainAnchor.created_at.desc()))
@@ -98,7 +104,7 @@ def verify(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_curr
     return {"evidence_id":item.id,"recorded_sha256":item.sha256,"observed_sha256":observed,"integrity_status":integrity,"blockchain_status":chain,"certificate_status":cert,"statement":"Byte-level integrity checks do not establish factual truth, authorship, lawful collection, or admissibility."}
 @app.get("/api/v1/evidence/{evidence_id}/certificate")
 def certificate(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
-    item=get_item(evidence_id,db);path=Path(settings.storage_root).resolve()/item.storage_key
+    item=get_item(evidence_id,db,user);path=Path(settings.storage_root).resolve()/item.storage_key
     observed=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
     anchor=db.scalar(select(BlockchainAnchor).where(BlockchainAnchor.evidence_id==item.id).order_by(BlockchainAnchor.created_at.desc()))
     chain="not_configured"
@@ -115,4 +121,7 @@ def certificate(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get
 @app.get("/api/v1/audit")
 def audit(limit:int=100,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
     if user.role not in (UserRole.admin,UserRole.analyst): raise HTTPException(403,"Insufficient role")
-    return [{"id":e.id,"actor_id":e.actor_id,"action":e.action,"resource_type":e.resource_type,"resource_id":e.resource_id,"detail":e.detail,"created_at":e.created_at} for e in db.scalars(select(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(max(1,min(limit,500))))]
+    query=select(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(max(1,min(limit,500)))
+    if user.role != UserRole.admin:
+        query=query.where(AuditEvent.actor_id==user.id)
+    return [{"id":e.id,"actor_id":e.actor_id,"action":e.action,"resource_type":e.resource_type,"resource_id":e.resource_id,"detail":e.detail,"created_at":e.created_at} for e in db.scalars(query)]
