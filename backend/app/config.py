@@ -1,3 +1,4 @@
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     app_env: str = "development"
@@ -12,4 +13,21 @@ class Settings(BaseSettings):
     blockchain_contract_address: str = ""
     blockchain_private_key: str = ""
     model_config = SettingsConfigDict(env_file="../.env", extra="ignore")
+
+    @model_validator(mode="after")
+    def validate_security_settings(self):
+        if len(self.secret_key) < 32:
+            raise ValueError("SECRET_KEY must contain at least 32 characters")
+        if self.app_env.lower() == "production":
+            if self.secret_key == "unsafe-development-secret-change-before-use":
+                raise ValueError("Production requires a unique, randomly generated SECRET_KEY")
+            if self.allow_dev_registration:
+                raise ValueError("ALLOW_DEV_REGISTRATION must be false in production")
+            origins = [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+            if not origins or "*" in origins:
+                raise ValueError("Production CORS_ORIGINS must be explicit; wildcard origins are forbidden")
+            if any(not origin.startswith("https://") for origin in origins):
+                raise ValueError("Production CORS origins must use HTTPS")
+        return self
+
 settings = Settings()
