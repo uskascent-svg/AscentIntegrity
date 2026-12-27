@@ -36,7 +36,7 @@ jobs:
         id: retention
         continue-on-error: true
         working-directory: backend
-        env: &checkpoint_env
+        env:
           APP_ENV: production
           SECRET_KEY: ${{ secrets.APP_SECRET_KEY }}
           DATABASE_URL: ${{ secrets.CHECKPOINT_DATABASE_URL }}
@@ -45,8 +45,8 @@ jobs:
           CHECKPOINT_RETENTION_ENABLED: "true"
           CHECKPOINT_S3_BUCKET: ${{ vars.CHECKPOINT_S3_BUCKET }}
           CHECKPOINT_S3_REGION: ${{ vars.CHECKPOINT_S3_REGION }}
-          CHECKPOINT_S3_PREFIX: ${{ vars.CHECKPOINT_S3_PREFIX }}
-          CHECKPOINT_RETENTION_DAYS: ${{ vars.CHECKPOINT_RETENTION_DAYS }}
+          CHECKPOINT_S3_PREFIX: ${{ vars.CHECKPOINT_S3_PREFIX || 'ascentintegrity/custody-checkpoints' }}
+          CHECKPOINT_RETENTION_DAYS: ${{ vars.CHECKPOINT_RETENTION_DAYS || '3650' }}
           CUSTODY_SIGNING_PRIVATE_KEY: ${{ secrets.CUSTODY_SIGNING_PRIVATE_KEY }}
           CUSTODY_SIGNING_PUBLIC_KEY: ${{ vars.CUSTODY_SIGNING_PUBLIC_KEY }}
         run: python -m scripts.retain_custody_checkpoints
@@ -56,7 +56,19 @@ jobs:
         if: always()
         continue-on-error: true
         working-directory: backend
-        env: *checkpoint_env
+        env:
+          APP_ENV: production
+          SECRET_KEY: ${{ secrets.APP_SECRET_KEY }}
+          DATABASE_URL: ${{ secrets.CHECKPOINT_DATABASE_URL }}
+          ALLOW_DEV_REGISTRATION: "false"
+          CORS_ORIGINS: ${{ vars.APP_CORS_ORIGINS }}
+          CHECKPOINT_RETENTION_ENABLED: "true"
+          CHECKPOINT_S3_BUCKET: ${{ vars.CHECKPOINT_S3_BUCKET }}
+          CHECKPOINT_S3_REGION: ${{ vars.CHECKPOINT_S3_REGION }}
+          CHECKPOINT_S3_PREFIX: ${{ vars.CHECKPOINT_S3_PREFIX || 'ascentintegrity/custody-checkpoints' }}
+          CHECKPOINT_RETENTION_DAYS: ${{ vars.CHECKPOINT_RETENTION_DAYS || '3650' }}
+          CUSTODY_SIGNING_PRIVATE_KEY: ${{ secrets.CUSTODY_SIGNING_PRIVATE_KEY }}
+          CUSTODY_SIGNING_PUBLIC_KEY: ${{ vars.CUSTODY_SIGNING_PUBLIC_KEY }}
         run: python -m scripts.verify_retained_checkpoints
 
       - name: Fail the workflow if either job failed
