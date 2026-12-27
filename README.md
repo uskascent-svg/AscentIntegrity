@@ -67,13 +67,13 @@ Requirements: Docker Compose, Python 3.11+, Node.js 20+.
 | GET | `/api/v1/custody/transfers/incoming` | List pending transfers awaiting the authenticated user |\n| POST | `/api/v1/evidence/{id}/custody/transfers` | Request custody transfer to an active user |
 | POST | `/api/v1/evidence/{id}/custody/transfers/{transfer_id}/accept` | Recipient accepts and becomes current custodian |
 | POST | `/api/v1/evidence/{id}/custody/transfers/{transfer_id}/decline` | Recipient declines; current custody is unchanged |
-| GET | `/api/v1/evidence/{id}/custody` | Read custody history and current chain-integrity result |
+| GET | `/api/v1/evidence/{id}/custody` | Read custody history and current chain-integrity result |\n| GET | `/api/v1/evidence/{id}/custody/export` | Export an Ed25519-signed, independently verifiable custody checkpoint |
 | POST | `/api/v1/evidence/{id}/custody/verify` | Recompute and verify the custody hash chain |
 | GET | `/api/v1/audit` | List audit events for analysts/admins |
 
 ## Local blockchain setup
 
-The contract lives in `contracts/contracts/EvidenceAnchor.sol`. Run a local node and deploy the contract using Hardhat before enabling anchoring. The API expects all three settings in `.env`:
+The contract lives in `contracts/contracts/EvidenceAnchor.sol`. Run a local node and deploy the contract using Hardhat before enabling anchoring. The API expects all three blockchain settings in `.env`:
 
 - `BLOCKCHAIN_RPC_URL`: local JSON-RPC endpoint, usually `http://127.0.0.1:8545`.
 - `BLOCKCHAIN_CONTRACT_ADDRESS`: deployed contract address.
@@ -93,12 +93,12 @@ Run a local node with `npx hardhat node`. Deploy the contract to that local netw
 ## Security and known limitations
 
 - Development registration must be disabled outside local development.
-- Evidence access is uploader-scoped: users can list and access only evidence they uploaded; administrators can access records across users. Audit events are visible to their actor, while administrators can review all events. Case-level team memberships and delegated custody roles are not implemented yet. This is an initial ownership boundary, not a complete multi-tenant authorization model.
+- Evidence access is current-custodian-scoped: users can list and access evidence currently assigned to them; administrators can access records across users. Audit events are visible to their actor, while administrators can review all events. Case-level team memberships and delegated custody roles are not implemented yet. This is an initial ownership boundary, not a complete multi-tenant authorization model.
 - Local filesystem storage is not immutable storage. Use private versioned object storage/object lock and independent backups in production.
-- The custody hash chain detects accidental or partial record edits, reordering and deletion when a trusted checkpoint exists. A database administrator able to rewrite the complete chain can recompute hashes; production requires independently retained signed checkpoints or WORM/object-lock storage.
+- The custody hash chain detects partial record edits, reordering and missing events. The signed checkpoint endpoint exports a complete Ed25519-signed snapshot; verifiers must pin its public key through an independent trusted channel. A database administrator able to rewrite the complete chain before checkpointing can recompute hashes; production requires checkpoints copied to independently controlled WORM/object-lock storage.
 - The custody transfer workflow is a first release: organizational case membership, delegated roles, multi-party approvals, transfer expiry and notification delivery are not yet implemented.
 - JWT signing secret and blockchain signer are development settings; production requires managed secrets, OIDC/MFA, key rotation and least privilege.
-- File upload scanning, isolated parser workers, signed manifests, ML-DSA-65 signing, rate limiting, robust key management, custody transfer workflows, and external tamper-evident audit export remain future work.
+- File upload scanning, isolated parser workers, rate limiting, managed signing-key lifecycle/rotation, case-level membership, multi-party custody approval, and automated off-site checkpoint retention remain future work.
 - Blockchain outage, missing configuration or read-back errors must remain incomplete/unavailable—not be represented as verified.
 - A blockchain anchor confirms a digest was recorded on that chain. It does not independently prove who originally created a document or whether the document's claims are true.
 
