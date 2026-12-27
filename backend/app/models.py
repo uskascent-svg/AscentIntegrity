@@ -1,6 +1,6 @@
 import enum, uuid
 from datetime import datetime, timezone
-from sqlalchemy import String, DateTime, ForeignKey, Text, Enum, BigInteger, Boolean
+from sqlalchemy import String, DateTime, ForeignKey, Text, Enum, BigInteger, Boolean, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db import Base
 def utcnow(): return datetime.now(timezone.utc)
@@ -60,6 +60,7 @@ class BlockchainAnchor(Base):
 
 class CustodyEvent(Base):
     __tablename__="custody_events"
+    __table_args__ = (UniqueConstraint("evidence_id", "sequence_number", name="uq_custody_evidence_sequence"),)
     id: Mapped[str]=mapped_column(String(36),primary_key=True,default=lambda:str(uuid.uuid4()))
     evidence_id: Mapped[str]=mapped_column(ForeignKey("evidence.id"),index=True)
     sequence_number: Mapped[int]=mapped_column()
