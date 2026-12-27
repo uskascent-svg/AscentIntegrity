@@ -17,7 +17,7 @@ class FakeDB:
 
 @pytest.fixture
 def evidence():
-    return SimpleNamespace(id="evidence-1", uploaded_by="owner-1")
+    return SimpleNamespace(id="evidence-1", uploaded_by="owner-1", current_custodian_id="owner-1")
 
 
 def test_uploader_can_access_own_evidence(evidence):
