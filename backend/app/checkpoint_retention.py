@@ -32,7 +32,7 @@ def _manifest(evidence, events, integrity):
         "case_reference": evidence.case_reference,
         "evidence_sha256": evidence.sha256,
         "current_custodian_id": evidence.current_custodian_id,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "generated_at": events[-1].created_at.isoformat(),
         "event_count": len(events),
         "head_hash": integrity["head_hash"],
         "events": [
