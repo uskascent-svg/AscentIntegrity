@@ -180,7 +180,8 @@ def retain_checkpoint(db: Session, evidence: Evidence, client=None):
 
 def retain_all_checkpoints(db: Session, client=None):
     results = []
-    for evidence in db.scalars(select(Evidence).order_by(Evidence.created_at.asc())):
+    evidences = list(db.scalars(select(Evidence).order_by(Evidence.created_at.asc())))
+    for evidence in evidences:
         try:
             results.append({"evidence_id": evidence.id, **retain_checkpoint(db, evidence, client)})
         except Exception as exc:
