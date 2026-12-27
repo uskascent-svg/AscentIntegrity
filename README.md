@@ -64,10 +64,12 @@ Requirements: Docker Compose, Python 3.11+, Node.js 20+.
 | POST | `/api/v1/evidence/{id}/verify` | Re-hash stored object and check configured anchor |
 | POST | `/api/v1/evidence/{id}/anchor` | Submit digest to configured blockchain contract |
 | GET | `/api/v1/evidence/{id}/certificate` | Issue integrity certificate only when checks pass |
-| GET | `/api/v1/custody/transfers/incoming` | List pending transfers awaiting the authenticated user |\n| POST | `/api/v1/evidence/{id}/custody/transfers` | Request custody transfer to an active user |
+| GET | `/api/v1/custody/transfers/incoming` | List pending transfers awaiting the authenticated user |
+| POST | `/api/v1/evidence/{id}/custody/transfers` | Request custody transfer to an active user |
 | POST | `/api/v1/evidence/{id}/custody/transfers/{transfer_id}/accept` | Recipient accepts and becomes current custodian |
 | POST | `/api/v1/evidence/{id}/custody/transfers/{transfer_id}/decline` | Recipient declines; current custody is unchanged |
-| GET | `/api/v1/evidence/{id}/custody` | Read custody history and current chain-integrity result |\n| GET | `/api/v1/evidence/{id}/custody/export` | Export an Ed25519-signed, independently verifiable custody checkpoint |
+| GET | `/api/v1/evidence/{id}/custody` | Read custody history and current chain-integrity result |
+| GET | `/api/v1/evidence/{id}/custody/export` | Export an Ed25519-signed, independently verifiable custody checkpoint |
 | POST | `/api/v1/evidence/{id}/custody/verify` | Recompute and verify the custody hash chain |
 | GET | `/api/v1/audit` | List audit events for analysts/admins |
 
