@@ -1,6 +1,6 @@
 """Offline verifier for an AscentIntegrity signed custody checkpoint.
 
-Run from backend/: python scripts/verify_custody_checkpoint.py checkpoint.json --trusted-public-key BASE64
+Run from backend/: python -m scripts.verify_custody_checkpoint checkpoint.json --trusted-public-key BASE64
 The trusted public key must be obtained/pinned independently of the checkpoint file.
 """
 import argparse
