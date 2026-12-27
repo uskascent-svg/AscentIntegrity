@@ -109,10 +109,10 @@ The verifier checks the Ed25519 signature, pinned key identity, event sequence, 
 
 See [External checkpoint retention and verification](docs/EXTERNAL_CHECKPOINT_RETENTION.md) for S3 Object Lock bucket setup, IAM requirements, application configuration, and scheduler setup. Run from the backend directory:
 
-\`\`\`bash
+```bash
 python -m scripts.retain_custody_checkpoints
 python -m scripts.verify_retained_checkpoints
-\`\`\`
+```
 
 Schedule retention and verification separately. Both commands return a non-zero exit code when any evidence item fails. The application does not provision the cloud bucket, IAM role, scheduler, or alerting; those deployment steps must be completed and tested in the target account.
 
