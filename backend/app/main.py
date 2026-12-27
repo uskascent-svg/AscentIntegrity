@@ -13,6 +13,7 @@ from app.security import hash_password, verify_password, create_access_token, ge
 from app.blockchain import configured as blockchain_configured, anchor_digest, verify_digest
 from pydantic import BaseModel, EmailStr, Field
 from app.custody import append_custody_event, verify_custody_chain
+from app.custody_export import create_signed_checkpoint
 app=FastAPI(title="AscentIntegrity API",version="0.1.0",description="Evidence integrity verification, not factual-truth certification.")
 app.add_middleware(CORSMiddleware,allow_origins=[x.strip() for x in settings.cors_origins.split(",")],allow_credentials=True,allow_methods=["GET","POST","OPTIONS"],allow_headers=["Authorization","Content-Type"])
 class RegisterIn(BaseModel):
@@ -259,6 +260,64 @@ def verify_custody_history(evidence_id: str, db: Session = Depends(get_db),
     db.commit()
     return {"evidence_id":item.id,**result,
             "statement":"This verifies the event hash chain against records currently stored. It does not prevent a privileged database operator from rewriting the entire chain; independent checkpoints or WORM storage are required for that threat."}
+
+
+@app.get("/api/v1/evidence/{evidence_id}/custody/export")
+def export_signed_custody_checkpoint(evidence_id: str, db: Session = Depends(get_db),
+                                     user: User = Depends(get_current_user)):
+    item = get_item(evidence_id, db, user)
+    if not settings.custody_signing_private_key:
+        raise HTTPException(503, "Signed custody export is not configured. Set CUSTODY_SIGNING_PRIVATE_KEY in the secret manager.")
+    # The export itself is journaled before the signed snapshot is assembled.
+    append_custody_event(
+        db, evidence_id=item.id, action="CUSTODY_EXPORT_CREATED",
+        actor_id=user.id, from_custodian_id=item.current_custodian_id,
+        to_custodian_id=item.current_custodian_id,
+        detail={"format": "ascentintegrity-custody-checkpoint-v1"},
+    )
+    events = list(db.scalars(select(CustodyEvent).where(
+        CustodyEvent.evidence_id == item.id
+    ).order_by(CustodyEvent.sequence_number.asc())))
+    integrity = verify_custody_chain(events)
+    if not integrity["valid"]:
+        db.rollback()
+        raise HTTPException(409, "Cannot export a custody checkpoint: the stored chain is invalid.")
+    manifest = {
+        "format": "ascentintegrity-custody-checkpoint-v1",
+        "evidence_id": item.id,
+        "case_reference": item.case_reference,
+        "evidence_sha256": item.sha256,
+        "current_custodian_id": item.current_custodian_id,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "event_count": len(events),
+        "head_hash": integrity["head_hash"],
+        "events": [
+            {
+                "sequence_number": event.sequence_number,
+                "action": event.action,
+                "actor_id": event.actor_id,
+                "from_custodian_id": event.from_custodian_id,
+                "to_custodian_id": event.to_custodian_id,
+                "reason": event.reason,
+                "detail": json.loads(event.detail),
+                "previous_hash": event.previous_hash,
+                "event_hash": event.event_hash,
+                "created_at": event.created_at.isoformat(),
+            }
+            for event in events
+        ],
+    }
+    try:
+        envelope = create_signed_checkpoint(manifest, settings.custody_signing_private_key)
+    except (ValueError, TypeError):
+        db.rollback()
+        raise HTTPException(500, "Custody signing key is invalid; no checkpoint was exported.")
+    record(db, user.id, "custody.checkpoint_signed", "evidence", item.id,
+           {"key_id": envelope["key_id"], "head_hash": integrity["head_hash"],
+            "event_count": len(events)})
+    db.commit()
+    return envelope
+
 
 @app.get("/api/v1/audit")
 def audit(limit:int=100,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
