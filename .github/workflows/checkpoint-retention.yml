@@ -1,0 +1,70 @@
+name: External custody checkpoint retention
+
+on:
+  schedule:
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  retain-and-verify:
+    name: Retain and independently verify checkpoints
+    runs-on: ubuntu-latest
+    environment: production-checkpoint-retention
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Configure AWS credentials using OIDC
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.CHECKPOINT_AWS_ROLE_ARN }}
+          aws-region: ${{ vars.CHECKPOINT_S3_REGION }}
+
+      - name: Install backend and maintenance commands
+        run: pip install -e "backend"
+
+      - name: Retain signed custody checkpoints
+        id: retention
+        continue-on-error: true
+        working-directory: backend
+        env: &checkpoint_env
+          APP_ENV: production
+          SECRET_KEY: ${{ secrets.APP_SECRET_KEY }}
+          DATABASE_URL: ${{ secrets.CHECKPOINT_DATABASE_URL }}
+          ALLOW_DEV_REGISTRATION: "false"
+          CORS_ORIGINS: ${{ vars.APP_CORS_ORIGINS }}
+          CHECKPOINT_RETENTION_ENABLED: "true"
+          CHECKPOINT_S3_BUCKET: ${{ vars.CHECKPOINT_S3_BUCKET }}
+          CHECKPOINT_S3_REGION: ${{ vars.CHECKPOINT_S3_REGION }}
+          CHECKPOINT_S3_PREFIX: ${{ vars.CHECKPOINT_S3_PREFIX }}
+          CHECKPOINT_RETENTION_DAYS: ${{ vars.CHECKPOINT_RETENTION_DAYS }}
+          CUSTODY_SIGNING_PRIVATE_KEY: ${{ secrets.CUSTODY_SIGNING_PRIVATE_KEY }}
+          CUSTODY_SIGNING_PUBLIC_KEY: ${{ vars.CUSTODY_SIGNING_PUBLIC_KEY }}
+        run: python -m scripts.retain_custody_checkpoints
+
+      - name: Independently verify retained checkpoints
+        id: verification
+        if: always()
+        continue-on-error: true
+        working-directory: backend
+        env: *checkpoint_env
+        run: python -m scripts.verify_retained_checkpoints
+
+      - name: Fail the workflow if either job failed
+        if: always()
+        env:
+          RETENTION_OUTCOME: ${{ steps.retention.outcome }}
+          VERIFICATION_OUTCOME: ${{ steps.verification.outcome }}
+        run: |
+          echo "Retention: $RETENTION_OUTCOME"
+          echo "Verification: $VERIFICATION_OUTCOME"
+          test "$RETENTION_OUTCOME" = "success" && test "$VERIFICATION_OUTCOME" = "success"
