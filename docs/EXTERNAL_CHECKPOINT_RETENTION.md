@@ -80,7 +80,21 @@ Verification job (recommended daily, separately scheduled):
 python -m scripts.verify_retained_checkpoints
 ```
 
-Configure these as separate cron jobs in the hosting platform, such as Render Cron Jobs, AWS EventBridge Scheduler, or Kubernetes CronJobs. Do not run them only from a developer laptop. Alert on non-zero exit codes and on records whose last_verified_at is older than the expected verification interval. Keep the verification scheduler and alerts outside the primary application's failure domain where possible.
+Configure these as separate cron jobs in the hosting platform, such as Render Cron Jobs, AWS EventBridge Scheduler, or Kubernetes CronJobs. Do not run them only from a developer laptop. The repository also includes `.github/workflows/checkpoint-retention.yml`, which runs both jobs every six hours and can be started manually with GitHub Actions. To enable it, create the GitHub environment `production-checkpoint-retention` and configure these environment secrets:
+
+- `CHECKPOINT_AWS_ROLE_ARN`: AWS IAM role trusted for GitHub Actions OIDC from this repository and environment.
+- `APP_SECRET_KEY`: production application secret (at least 32 characters).
+- `CHECKPOINT_DATABASE_URL`: network-reachable production PostgreSQL connection string.
+- `CUSTODY_SIGNING_PRIVATE_KEY`: base64 Ed25519 private seed.
+
+Configure these environment variables:
+
+- `APP_CORS_ORIGINS`: an explicit HTTPS origin accepted by production settings.
+- `CHECKPOINT_S3_BUCKET`, `CHECKPOINT_S3_REGION`.
+- `CUSTODY_SIGNING_PUBLIC_KEY`: matching base64 Ed25519 public key.
+- Optional `CHECKPOINT_S3_PREFIX` and `CHECKPOINT_RETENTION_DAYS`.
+
+The AWS role must have only the required Object Lock upload, version inspection, and version-read permissions. Restrict its OIDC trust policy to the exact GitHub repository and environment. The workflow runner must be able to reach the database; if PostgreSQL is private, use a properly secured self-hosted runner inside the private network or a hosting-platform cron job instead. Alert on non-zero exit codes and on records whose last_verified_at is older than the expected verification interval. Keep the verification scheduler and alerts outside the primary application's failure domain where possible.
 
 The retention CLI reports per-evidence results. The verification CLI checks all registered retained object versions. Both commands exit with status 1 when any item fails, allowing a scheduler to detect and alert on failures.
 
