@@ -17,7 +17,7 @@ A checkpoint is created only when the chain head changes. Re-running the retenti
 
 Create a dedicated bucket with Object Lock enabled at creation time. Example (choose a globally unique bucket name and your organization's region):
 
-\`\`\`bash
+```bash
 aws s3api create-bucket \\
   --bucket YOUR-UNIQUE-CHECKPOINT-BUCKET \\
   --region ap-south-1 \\
@@ -35,14 +35,14 @@ aws s3api put-object-lock-configuration \\
       }
     }
   }'
-\`\`\`
+```
 
 Confirm bucket versioning and Object Lock:
 
-\`\`\`bash
+```bash
 aws s3api get-bucket-versioning --bucket YOUR-UNIQUE-CHECKPOINT-BUCKET
 aws s3api get-object-lock-configuration --bucket YOUR-UNIQUE-CHECKPOINT-BUCKET
-\`\`\`
+```
 
 The application also sets explicit COMPLIANCE retention on each uploaded version. Use a dedicated bucket and a least-privilege IAM role. The runtime role needs permission to put objects with retention, inspect object versions/retention, read exact object versions, and extend retention when needed. Do not grant delete-object or governance-bypass permissions. Review the final IAM policy with the storage administrator.
 
@@ -70,15 +70,15 @@ Run from the backend directory with the production database and storage credenti
 
 Retention job (recommended hourly or daily):
 
-\`\`\`bash
+```bash
 python -m scripts.retain_custody_checkpoints
-\`\`\`
+```
 
 Verification job (recommended daily, separately scheduled):
 
-\`\`\`bash
+```bash
 python -m scripts.verify_retained_checkpoints
-\`\`\`
+```
 
 Configure these as separate cron jobs in the hosting platform, such as Render Cron Jobs, AWS EventBridge Scheduler, or Kubernetes CronJobs. Do not run them only from a developer laptop. Alert on non-zero exit codes and on records whose last_verified_at is older than the expected verification interval. Keep the verification scheduler and alerts outside the primary application's failure domain where possible.
 
