@@ -14,6 +14,7 @@ Cybersecurity-focused evidence integrity platform: secure evidence intake, SHA-2
 - Per-evidence append-only custody journal with sequence numbers, canonical event serialization, SHA-256 hash links and a chain-verification endpoint. Ingestion, transfer decisions, verification, anchoring and certificate issuance are journaled.
 - Solidity `EvidenceAnchor` contract and Web3 JSON-RPC integration. Anchoring uses a transaction, waits for a receipt, then reads the contract back.
 - Certificate endpoint refuses issuance unless stored bytes match the intake digest and the configured chain confirms the matching digest.
+- Scheduled S3 Object Lock COMPLIANCE retention of signed custody checkpoints, with immutable object-version receipts and a separate verification job.
 - Initial backend, frontend and contract CI jobs.
 
 This is a development scaffold, not a production-ready forensic platform. Review limitations below before using it with real evidence.
@@ -103,6 +104,17 @@ python -m scripts.verify_custody_checkpoint checkpoint.json --trusted-public-key
 ```
 
 The verifier checks the Ed25519 signature, pinned key identity, event sequence, previous-hash links, each event hash, and the manifest head hash.
+
+## Automated external checkpoint retention
+
+See [External checkpoint retention and verification](docs/EXTERNAL_CHECKPOINT_RETENTION.md) for S3 Object Lock bucket setup, IAM requirements, application configuration, and scheduler setup. Run from the backend directory:
+
+\`\`\`bash
+python -m scripts.retain_custody_checkpoints
+python -m scripts.verify_retained_checkpoints
+\`\`\`
+
+Schedule retention and verification separately. Both commands return a non-zero exit code when any evidence item fails. The application does not provision the cloud bucket, IAM role, scheduler, or alerting; those deployment steps must be completed and tested in the target account.
 
 ## Security and known limitations
 
