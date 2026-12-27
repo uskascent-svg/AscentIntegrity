@@ -63,7 +63,7 @@ def evidence_out(i):
 def list_evidence(db:Session=Depends(get_db),user:User=Depends(get_current_user)):
     query=select(Evidence).order_by(Evidence.created_at.desc()).limit(200)
     if user.role != UserRole.admin:
-        query=query.where(Evidence.uploaded_by==user.id)
+        query=query.where(Evidence.current_custodian_id==user.id)
     return [evidence_out(i) for i in db.scalars(query)]
 def get_item(eid,db,user):
     item=db.get(Evidence,eid)
@@ -134,7 +134,9 @@ def certificate(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get
 def request_custody_transfer(evidence_id: str, payload: TransferIn,
                              db: Session = Depends(get_db),
                              user: User = Depends(get_current_user)):
-    item = get_item(evidence_id, db, user)
+    item = db.scalar(select(Evidence).where(Evidence.id == evidence_id).with_for_update())
+    if not item or (user.role != UserRole.admin and item.current_custodian_id != user.id):
+        raise HTTPException(404, "Evidence not found")
     if payload.to_user_id == user.id:
         raise HTTPException(422, "A transfer recipient must be a different user")
     recipient = db.get(User, payload.to_user_id)
@@ -240,6 +242,7 @@ def verify_custody_history(evidence_id: str, db: Session = Depends(get_db),
         CustodyEvent.evidence_id == item.id).order_by(CustodyEvent.sequence_number.asc())))
     result = verify_custody_chain(events)
     record(db,user.id,"custody.chain_verified","evidence",item.id,result)
+    append_custody_event(db,evidence_id=item.id,action="CUSTODY_CHAIN_VERIFIED",actor_id=user.id,from_custodian_id=item.current_custodian_id,to_custodian_id=item.current_custodian_id,detail=result)
     db.commit()
     return {"evidence_id":item.id,**result,
             "statement":"This verifies the event hash chain against records currently stored. It does not prevent a privileged database operator from rewriting the entire chain; independent checkpoints or WORM storage are required for that threat."}
