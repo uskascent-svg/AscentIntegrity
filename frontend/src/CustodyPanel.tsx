@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useState} from 'react';
-import {ArrowLeftRight,CheckCircle2,Clock3,ShieldCheck,ShieldAlert,History,UserRound} from 'lucide-react';
+import {ArrowLeftRight,CheckCircle2,Clock3,ShieldCheck,History,UserRound,Download} from 'lucide-react';
 import {api,type Evidence} from './api';
 
 type CustodyEvent={
@@ -56,6 +56,25 @@ export default function CustodyPanel({token,selected,onError,onNotice,onChanged}
     finally{setBusy(false)}
   }
 
+  async function exportCheckpoint(){
+    if(!selected)return;
+    setBusy(true);onError('');
+    try{
+      const envelope=await api<Record<string,unknown>>(
+        `/api/v1/evidence/${selected.id}/custody/export`,token
+      );
+      const blob=new Blob([JSON.stringify(envelope,null,2)],{type:'application/json'});
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement('a');
+      link.href=url;link.download=`ascentintegrity-custody-${selected.id}.json`;
+      document.body.appendChild(link);link.click();link.remove();
+      URL.revokeObjectURL(url);
+      onNotice('Signed custody checkpoint exported. Verify it offline with a separately pinned public key.');
+      await refresh();
+    }catch(e){onError((e as Error).message)}
+    finally{setBusy(false)}
+  }
+
   async function resolveTransfer(item:IncomingTransfer,decision:'accept'|'decline'){
     setBusy(true);onError('');
     try{
@@ -83,6 +102,11 @@ export default function CustodyPanel({token,selected,onError,onNotice,onChanged}
         <div><span>Selected evidence</span><b>{selected.filename}</b></div>
         <div><span>Current custodian</span><b className="mono">{history?.current_custodian_id??'Loading…'}</b></div>
         <div><span>Journal integrity</span><b className={history?.chain_integrity.valid?'good':'bad'}>{history?history.chain_integrity.valid?'VALID':'TAMPER DETECTED':'Checking…'}</b></div>
+      </div>
+      <div className="checkpoint-actions">
+        <button className="secondary" disabled={busy||!history?.chain_integrity.valid} onClick={()=>void exportCheckpoint()}>
+          <Download size={14}/>{busy?'Preparing…':'Export signed checkpoint'}
+        </button>
       </div>
       <form className="transfer-form" onSubmit={requestTransfer}>
         <div className="subhead"><b>Request custody transfer</b><span>Recipient must accept</span></div>
