@@ -127,7 +127,18 @@ def verify(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_curr
             chain="confirmed" if verify_digest(item.id,anchor.sha256) and anchor.sha256==item.sha256 else "failed"
         except Exception:
             chain="unavailable"
-    cert="VERIFIED" if integrity=="VERIFIED" and chain=="confirmed" else ("FAILED" if integrity=="FAILED" or chain=="failed" else "INCOMPLETE")
+    certificate = db.scalar(select(IntegrityCertificate).where(
+        IntegrityCertificate.evidence_id == item.id, IntegrityCertificate.sha256 == item.sha256
+    ).order_by(IntegrityCertificate.created_at.desc()))
+    if integrity != "VERIFIED":
+        cert = "FAILED"
+    elif certificate is None:
+        cert = "NOT_ISSUED"
+    elif certificate.status == "REVOKED":
+        cert = "REVOKED"
+    else:
+        payload = json.loads(certificate.payload_json)
+        cert = "VERIFIED" if verify_payload_signature(payload, certificate.signature, certificate.public_key_pem) else "INVALID"
     record(db,user.id,"evidence.verified","evidence",item.id,{"integrity":integrity,"blockchain":chain})
     append_custody_event(db,evidence_id=item.id,action="INTEGRITY_VERIFIED",actor_id=user.id,from_custodian_id=item.current_custodian_id,to_custodian_id=item.current_custodian_id,detail={"integrity":integrity,"blockchain":chain,"observed_sha256":observed})
     db.commit()
