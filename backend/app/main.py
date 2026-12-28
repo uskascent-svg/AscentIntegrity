@@ -54,14 +54,27 @@ async def upload(case_reference:str=Form(...),file:UploadFile=File(...),db:Sessi
     if len(data)>settings.max_upload_bytes: raise HTTPException(413,"Upload exceeds configured size limit")
     digest=hashlib.sha256(data).hexdigest();key=uuid.uuid4().hex
     root=Path(settings.storage_root).resolve();root.mkdir(parents=True,exist_ok=True)
-    with (root/key).open("xb") as out: out.write(data)
-    item=Evidence(case_reference=case_reference,filename=Path(file.filename or "evidence.bin").name[:255],media_type=(file.content_type or "application/octet-stream")[:150],byte_size=len(data),sha256=digest,storage_key=key,uploaded_by=user.id,current_custodian_id=user.id)
-    db.add(item);db.flush()
-    db.add(EvidenceVersion(evidence_id=item.id,version_number=1,sha256=digest,byte_size=len(data),storage_key=key,created_by=user.id))
-    record(db,user.id,"evidence.ingested","evidence",item.id,{"sha256":digest,"byte_size":len(data)})
-    append_custody_event(db,evidence_id=item.id,action="EVIDENCE_INGESTED",actor_id=user.id,to_custodian_id=user.id,detail={"sha256":digest,"byte_size":len(data),"filename":item.filename})
-    db.commit();db.refresh(item)
-    return evidence_out(item)
+    storage_path = root / key
+    storage_created = False
+    committed = False
+    try:
+        with storage_path.open("xb") as out:
+            storage_created = True
+            out.write(data)
+        item=Evidence(case_reference=case_reference,filename=Path(file.filename or "evidence.bin").name[:255],media_type=(file.content_type or "application/octet-stream")[:150],byte_size=len(data),sha256=digest,storage_key=key,uploaded_by=user.id,current_custodian_id=user.id)
+        db.add(item);db.flush()
+        db.add(EvidenceVersion(evidence_id=item.id,version_number=1,sha256=digest,byte_size=len(data),storage_key=key,created_by=user.id))
+        record(db,user.id,"evidence.ingested","evidence",item.id,{"sha256":digest,"byte_size":len(data)})
+        append_custody_event(db,evidence_id=item.id,action="EVIDENCE_INGESTED",actor_id=user.id,to_custodian_id=user.id,detail={"sha256":digest,"byte_size":len(data),"filename":item.filename})
+        db.commit()
+        committed = True
+        db.refresh(item)
+        return evidence_out(item)
+    except Exception:
+        db.rollback()
+        if storage_created and not committed:
+            storage_path.unlink(missing_ok=True)
+        raise
 def evidence_out(i):
     return {"id":i.id,"case_reference":i.case_reference,"filename":i.filename,"media_type":i.media_type,"byte_size":i.byte_size,"sha256":i.sha256,"status":i.status,"created_at":i.created_at}
 @app.get("/api/v1/evidence")
@@ -101,8 +114,8 @@ def anchor_evidence(evidence_id:str,db:Session=Depends(get_db),user:User=Depends
     return {"evidence_id":item.id,"sha256":item.sha256,"status":"confirmed","tx_hash":tx_hash,"block_number":block_number,"statement":"The configured chain accepted this digest. This does not prove factual truth or lawful provenance."}
 @app.post("/api/v1/evidence/{evidence_id}/verify")
 def verify(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
-    item=get_item(evidence_id,db,user);path=Path(settings.storage_root).resolve()/item.storage_key
-    observed=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+    item=get_item(evidence_id,db,user)
+    observed=current_stored_hash(item)
     integrity="VERIFIED" if observed==item.sha256 else "FAILED"
     anchor=db.scalar(select(BlockchainAnchor).where(BlockchainAnchor.evidence_id==item.id).order_by(BlockchainAnchor.created_at.desc()))
     chain="not_configured"
