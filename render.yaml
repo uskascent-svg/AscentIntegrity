@@ -38,10 +38,7 @@ services:
     autoDeploy: true
     envVars:
       - key: VITE_API_URL
-        fromService:
-          type: web
-          name: ascentintegrity-api
-          property: host
+        value: https://ascentintegrity-api.onrender.com
 
 databases:
   - name: ascentintegrity-db
