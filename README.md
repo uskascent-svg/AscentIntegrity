@@ -171,12 +171,11 @@ Backend tests: `cd backend && pytest -q`. Contract tests: `cd contracts && npm t
 The supported no-subscription deployment is the local Docker Compose stack. It does not require Render, a managed database, paid APIs, cloud credits, or a paid domain. The computer running Docker is the server; the application is available at `http://localhost:8080`. This is not a 24/7 public cloud service.
 
 1. Copy `.env.example` to `.env`.
-2. Generate a secret and a database password locally:
+2. Generate a unique application secret locally:
    ```powershell
    python -c "import secrets; print(secrets.token_urlsafe(48))"
-   python -c "import secrets; print(secrets.token_hex(24))"
    ```
-   Put the first value in `SECRET_KEY` and the second in `POSTGRES_PASSWORD`. Use the same database password in the local `DATABASE_URL` value. Do not commit `.env`.
+   Put the value in `SECRET_KEY`. For a brand-new database volume, also generate a random hex password and set `POSTGRES_PASSWORD` and the password portion of `DATABASE_URL` to that same value. **If you already have an initialized `ascent_pgdata` volume, do not change its database password casually**: PostgreSQL keeps the original password inside the volume, and changing only `.env` will break the API connection. The Compose default `change-me` preserves compatibility with the original local configuration; change it only for a fresh volume or after deliberately changing the PostgreSQL role password. Do not commit `.env`.
 3. Start the stack:
    ```powershell
    docker compose up --build -d
