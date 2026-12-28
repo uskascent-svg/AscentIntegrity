@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi import HTTPException
 
-from app.main import get_item
+from app.main import get_item, require_writer
 from app.models import UserRole
 
 
@@ -42,3 +42,16 @@ def test_missing_evidence_returns_not_found():
     with pytest.raises(HTTPException) as exc:
         get_item("missing", FakeDB(None), user)
     assert exc.value.status_code == 404
+
+
+def test_read_only_viewer_cannot_modify_evidence_or_custody(evidence):
+    from app.main import require_writer
+    viewer = SimpleNamespace(id="viewer-1", role=UserRole.viewer)
+    with pytest.raises(HTTPException) as exc:
+        require_writer(viewer)
+    assert exc.value.status_code == 403
+
+
+def test_analyst_can_modify_evidence(evidence):
+    analyst = SimpleNamespace(id="analyst-1", role=UserRole.analyst)
+    assert require_writer(analyst) is None
