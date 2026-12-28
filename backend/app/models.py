@@ -104,3 +104,24 @@ class CustodyCheckpointRetention(Base):
     last_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class IntegrityCertificate(Base):
+    __tablename__ = "integrity_certificates"
+    __table_args__ = (
+        UniqueConstraint("evidence_id", "sha256", name="uq_certificate_evidence_digest"),
+    )
+    id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    evidence_id: Mapped[str] = mapped_column(ForeignKey("evidence.id"), index=True)
+    sha256: Mapped[str] = mapped_column(String(64), index=True)
+    issuer_id: Mapped[str] = mapped_column(ForeignKey("users.id"))
+    schema_version: Mapped[int] = mapped_column(default=1)
+    payload_json: Mapped[str] = mapped_column(Text)
+    signature: Mapped[str] = mapped_column(Text)
+    signature_algorithm: Mapped[str] = mapped_column(String(24), default="Ed25519")
+    signing_key_id: Mapped[str] = mapped_column(String(120))
+    public_key_pem: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(String(16), default="ISSUED", index=True)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    revocation_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
