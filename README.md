@@ -21,7 +21,37 @@ This is a development scaffold, not a production-ready forensic platform. Review
 
 ## Run locally
 
-Requirements: Docker Compose, Python 3.11+, Node.js 20+.
+Requirements: Docker Compose v2. The default local stack uses PostgreSQL, FastAPI, React/Vite built into Nginx, and a private filesystem volume. No AWS account, cloud bucket, blockchain node, or external signing service is required.
+
+1. Copy the example environment and set a unique local secret:
+   ```bash
+   cp .env.example .env
+   ```
+   Set `SECRET_KEY` to a random value of at least 32 characters. Keep `ALLOW_DEV_REGISTRATION=true` only for local development.
+2. Start the complete stack:
+   ```bash
+   docker compose up --build
+   ```
+3. Open:
+   - Web application: http://localhost:8080
+   - API documentation: http://localhost:8000/docs
+   - API health: http://localhost:8000/health
+4. Register a local analyst using `POST /api/v1/auth/register` in the API docs, then sign in through the web UI.
+
+The API container applies Alembic migrations before starting. PostgreSQL data is persisted in the `ascent_pgdata` volume and evidence bytes in the `ascent_evidence` volume. Stop with `docker compose down`; use `docker compose down -v` only when you intentionally want to delete the local database volume.
+
+### Optional local certificate signing
+
+Ed25519 integrity certificates are independent of blockchain and AWS. To enable certificate issuance, generate a development key outside source control:
+
+```bash
+openssl genpkey -algorithm Ed25519 -out certificate-signing-key.pem
+python -c "from pathlib import Path; print(Path('certificate-signing-key.pem').read_text().replace(chr(10), r'\\n'))"
+```
+
+Copy the printed PEM value into `CERTIFICATE_SIGNING_PRIVATE_KEY` in your local `.env` file. Keep the key private and back it up securely. The certificate includes the public key so its signature can be verified; independently trusting the issuer identity still requires pinning that public key through a separate trusted channel.
+
+For manual development without Docker, start PostgreSQL with `docker compose up -d db`, then follow the backend and frontend commands below.
 
 1. Clone the repository and create the environment file:
    ```bash
@@ -74,7 +104,7 @@ Requirements: Docker Compose, Python 3.11+, Node.js 20+.
 | POST | `/api/v1/evidence/{id}/custody/verify` | Recompute and verify the custody hash chain |
 | GET | `/api/v1/audit` | List audit events for analysts/admins |
 
-## Local blockchain setup
+## Optional local blockchain setup
 
 The contract lives in `contracts/contracts/EvidenceAnchor.sol`. Run a local node and deploy the contract using Hardhat before enabling anchoring. The API expects all three blockchain settings in `.env`:
 
