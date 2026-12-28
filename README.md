@@ -165,3 +165,48 @@ Schedule retention and verification separately. Both commands return a non-zero 
 ## Test and CI
 
 Backend tests: `cd backend && pytest -q`. Contract tests: `cd contracts && npm test`. CI is configured in `.github/workflows/ci.yml`. A green build is necessary but does not replace a security review or end-to-end tamper testing.
+
+## Zero-cost local deployment (persistent)
+
+The supported no-subscription deployment is the local Docker Compose stack. It does not require Render, a managed database, paid APIs, cloud credits, or a paid domain. The computer running Docker is the server; the application is available at `http://localhost:8080`. This is not a 24/7 public cloud service.
+
+1. Copy `.env.example` to `.env`.
+2. Generate a secret and a database password locally:
+   ```powershell
+   python -c "import secrets; print(secrets.token_urlsafe(48))"
+   python -c "import secrets; print(secrets.token_hex(24))"
+   ```
+   Put the first value in `SECRET_KEY` and the second in `POSTGRES_PASSWORD`. Use the same database password in the local `DATABASE_URL` value. Do not commit `.env`.
+3. Start the stack:
+   ```powershell
+   docker compose up --build -d
+   docker compose ps
+   ```
+4. Open `http://localhost:8080`. API health is `http://localhost:8080/health`; API documentation is `http://localhost:8080/docs`.
+5. Register the first local analyst through the application registration flow. Development registration is enabled only for this loopback-bound local setup.
+
+The API and PostgreSQL ports are not published to the host. Nginx proxies browser API requests to FastAPI over the private Compose network. PostgreSQL data persists in `ascent_pgdata`; evidence files persist in `ascent_evidence`. A normal restart or `docker compose down` does not remove these volumes. Never use `docker compose down -v` unless you intentionally want to erase the database and evidence.
+
+### Backups
+
+Run the PowerShell backup script from the repository root:
+
+```powershell
+.\ops\backup.ps1
+```
+
+Optionally write backups directly to a separate drive:
+
+```powershell
+.\ops\backup.ps1 -BackupDirectory "E:\AscentIntegrity-Backups"
+```
+
+The script creates a PostgreSQL custom-format dump and a compressed archive of the evidence volume. Store a copy on a separate encrypted drive and periodically test restoring both together. A backup stored only on the same computer is not disaster recovery.
+
+### Public demo boundary
+
+A free temporary tunnel can expose the local web service for a demonstration, but it depends on the computer, internet connection and tunnel process remaining online. The tunnel URL is not a permanent hosting address and must not be used for confidential evidence. Do not expose this development-registration configuration to the public internet. For sensitive evidence, use the loopback-only local deployment.
+
+### Why Render is not the zero-cost persistence target
+
+The Render Blueprint is retained as a historical/optional configuration, not the supported zero-cost deployment. Free managed database and ephemeral filesystem policies do not provide the durable evidence-storage guarantee required by this project. Do not deploy real evidence to an ephemeral filesystem.
