@@ -7,3 +7,5 @@ node_modules/
 dist/
 .pytest_cache/
 .coverage
+certificate-signing-key.pem
+custody-signing-key.pem
