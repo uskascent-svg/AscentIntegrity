@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   retain-and-verify:
+    if: ${{ vars.CHECKPOINT_RETENTION_ENABLED == 'true' && vars.CHECKPOINT_S3_BUCKET != '' }}
     name: Retain and independently verify checkpoints
     runs-on: ubuntu-latest
     environment: production-checkpoint-retention
