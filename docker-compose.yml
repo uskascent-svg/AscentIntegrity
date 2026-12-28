@@ -4,7 +4,7 @@ services:
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-ascentintegrity}
       POSTGRES_USER: ${POSTGRES_USER:-ascent}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
     volumes:
       - ascent_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -21,7 +21,7 @@ services:
       - .env
     environment:
       APP_ENV: development
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ascent}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-ascentintegrity}
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ascent}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-ascentintegrity}
       STORAGE_ROOT: /app/private_storage
       CORS_ORIGINS: http://localhost:8080,http://127.0.0.1:8080
     expose:
