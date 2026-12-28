@@ -2,38 +2,55 @@ services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_DB: ascentintegrity
-      POSTGRES_USER: ascent
-      POSTGRES_PASSWORD: change-me
-    ports: ["5432:5432"]
-    volumes: [ascent_pgdata:/var/lib/postgresql/data]
+      POSTGRES_DB: ${POSTGRES_DB:-ascentintegrity}
+      POSTGRES_USER: ${POSTGRES_USER:-ascent}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+    volumes:
+      - ascent_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ascent -d ascentintegrity"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ascent} -d ${POSTGRES_DB:-ascentintegrity}"]
       interval: 5s
       timeout: 3s
-      retries: 10
+      retries: 15
+    restart: unless-stopped
+
   api:
     build:
       context: ./backend
-    env_file: .env
+    env_file:
+      - .env
     environment:
-      DATABASE_URL: postgresql+psycopg://ascent:change-me@db:5432/ascentintegrity
+      APP_ENV: development
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-ascent}:${POSTGRES_PASSWORD:-change-me}@db:5432/${POSTGRES_DB:-ascentintegrity}
       STORAGE_ROOT: /app/private_storage
-      CORS_ORIGINS: http://localhost:8080,http://localhost:5173
-    ports: ["8000:8000"]
-    volumes: [ascent_evidence:/app/private_storage]
+      CORS_ORIGINS: http://localhost:8080,http://127.0.0.1:8080
+    expose:
+      - "8000"
+    volumes:
+      - ascent_evidence:/app/private_storage
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
     restart: unless-stopped
+
   web:
     build:
       context: ./frontend
       args:
-        VITE_API_URL: http://localhost:8000
-    ports: ["8080:80"]
-    depends_on: [api]
+        VITE_API_URL: ""
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      api:
+        condition: service_healthy
     restart: unless-stopped
+
 volumes:
   ascent_pgdata:
   ascent_evidence:
