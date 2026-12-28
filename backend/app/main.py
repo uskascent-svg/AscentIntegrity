@@ -24,6 +24,8 @@ class RegisterIn(BaseModel):
 class TransferIn(BaseModel):
     to_user_id: str = Field(min_length=36, max_length=36)
     reason: str = Field(min_length=5, max_length=1000)
+class RevokeCertificateIn(BaseModel):
+    reason: str
 def record(db,actor,action,kind,rid,detail=None):
     db.add(AuditEvent(actor_id=actor,action=action,resource_type=kind,resource_id=rid,detail=json.dumps(detail or {},sort_keys=True)))
 @app.get("/health")
