@@ -359,6 +359,7 @@ def request_custody_transfer(evidence_id: str, payload: TransferIn,
 def accept_custody_transfer(evidence_id: str, transfer_id: str,
                             db: Session = Depends(get_db),
                             user: User = Depends(get_current_user)):
+    require_writer(user)
     item = db.scalar(select(Evidence).where(Evidence.id == evidence_id).with_for_update())
     if not item:
         raise HTTPException(404,"Evidence not found")
@@ -387,6 +388,7 @@ def accept_custody_transfer(evidence_id: str, transfer_id: str,
 def decline_custody_transfer(evidence_id: str, transfer_id: str,
                              db: Session = Depends(get_db),
                              user: User = Depends(get_current_user)):
+    require_writer(user)
     item = db.scalar(select(Evidence).where(Evidence.id == evidence_id).with_for_update())
     if not item:
         raise HTTPException(404,"Evidence not found")
