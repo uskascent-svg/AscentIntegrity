@@ -8,20 +8,50 @@ Cybersecurity-focused evidence integrity platform: secure evidence intake, SHA-2
 
 - React + TypeScript + Vite dashboard with API-backed evidence upload, register and verification results.
 - FastAPI REST API with development registration, password hashing, bearer tokens and role-aware audit access.
-- PostgreSQL models and Alembic initial migration for users, evidence, versions, audit events and blockchain anchors.
+- PostgreSQL models and Alembic migrations for users, evidence, versions, audit events, blockchain anchors, custody history, external checkpoint receipts and signed integrity certificates.
 - SHA-256 digest calculation at intake and re-hashing of private stored files during verification.
 - Accepted chain-of-custody transfers: a current custodian requests transfer, the designated active recipient accepts or declines, and custody changes only on acceptance.
 - Per-evidence append-only custody journal with sequence numbers, canonical event serialization, SHA-256 hash links and a chain-verification endpoint. Ingestion, transfer decisions, verification, anchoring and certificate issuance are journaled.
 - Solidity `EvidenceAnchor` contract and Web3 JSON-RPC integration. Anchoring uses a transaction, waits for a receipt, then reads the contract back.
-- Certificate endpoint refuses issuance unless stored bytes match the intake digest and the configured chain confirms the matching digest.
-- Scheduled S3 Object Lock COMPLIANCE retention of signed custody checkpoints, with immutable object-version receipts and a separate verification job.
-- Initial backend, frontend and contract CI jobs.
+- Persistent Ed25519 integrity certificates: issuance re-hashes stored evidence, is idempotent per evidence digest, supports authenticated revocation, and has public signature/stored-byte verification. Blockchain is optional and its status is recorded separately.
+- Optional scheduled S3-compatible Object Lock COMPLIANCE retention of signed custody checkpoints, gated behind explicit repository configuration; the local MVP does not need cloud credentials.
+- Docker Compose local stack for PostgreSQL, FastAPI and the React frontend served by Nginx, plus backend, frontend, contract and container-build CI jobs.
 
 This is a development scaffold, not a production-ready forensic platform. Review limitations below before using it with real evidence.
 
 ## Run locally
 
-Requirements: Docker Compose, Python 3.11+, Node.js 20+.
+Requirements: Docker Compose v2. The default local stack uses PostgreSQL, FastAPI, React/Vite built into Nginx, and a private filesystem volume. No AWS account, cloud bucket, blockchain node, or external signing service is required.
+
+1. Copy the example environment and set a unique local secret:
+   ```bash
+   cp .env.example .env
+   ```
+   Set `SECRET_KEY` to a random value of at least 32 characters. Keep `ALLOW_DEV_REGISTRATION=true` only for local development.
+2. Start the complete stack:
+   ```bash
+   docker compose up --build
+   ```
+3. Open:
+   - Web application: http://localhost:8080
+   - API documentation: http://localhost:8000/docs
+   - API health: http://localhost:8000/health
+4. Register a local analyst using `POST /api/v1/auth/register` in the API docs, then sign in through the web UI.
+
+The API container applies Alembic migrations before starting. PostgreSQL data is persisted in the `ascent_pgdata` volume and evidence bytes in the `ascent_evidence` volume. Stop with `docker compose down`; use `docker compose down -v` only when you intentionally want to delete the local database volume.
+
+### Optional local certificate signing
+
+Ed25519 integrity certificates are independent of blockchain and AWS. To enable certificate issuance, generate a development key outside source control:
+
+```bash
+openssl genpkey -algorithm Ed25519 -out certificate-signing-key.pem
+python -c "from pathlib import Path; print(Path('certificate-signing-key.pem').read_text().replace(chr(10), r'\n'))"
+```
+
+Copy the printed PEM value into `CERTIFICATE_SIGNING_PRIVATE_KEY` in your local `.env` file. Keep the key private and back it up securely. The certificate includes the public key so its signature can be verified; independently trusting the issuer identity still requires pinning that public key through a separate trusted channel.
+
+For manual development without Docker, start PostgreSQL with `docker compose up -d db`, then follow the backend and frontend commands below.
 
 1. Clone the repository and create the environment file:
    ```bash
@@ -64,7 +94,11 @@ Requirements: Docker Compose, Python 3.11+, Node.js 20+.
 | GET | `/api/v1/evidence/{id}` | Read evidence metadata |
 | POST | `/api/v1/evidence/{id}/verify` | Re-hash stored object and check configured anchor |
 | POST | `/api/v1/evidence/{id}/anchor` | Submit digest to configured blockchain contract |
-| GET | `/api/v1/evidence/{id}/certificate` | Issue integrity certificate only when checks pass |
+| POST | `/api/v1/evidence/{id}/certificate` | Issue a persistent Ed25519 certificate after local stored-byte verification |
+| GET | `/api/v1/evidence/{id}/certificate` | Retrieve the certificate for the evidence digest |
+| GET | `/api/v1/public/certificates/{certificate_id}` | Retrieve public certificate and signature data |
+| POST | `/api/v1/public/certificates/{certificate_id}/verify` | Verify signature, stored evidence and optional uploaded file |
+| POST | `/api/v1/certificates/{certificate_id}/revoke` | Revoke a certificate with an authenticated audit and custody event |
 | GET | `/api/v1/custody/transfers/incoming` | List pending transfers awaiting the authenticated user |
 | POST | `/api/v1/evidence/{id}/custody/transfers` | Request custody transfer to an active user |
 | POST | `/api/v1/evidence/{id}/custody/transfers/{transfer_id}/accept` | Recipient accepts and becomes current custodian |
@@ -74,7 +108,7 @@ Requirements: Docker Compose, Python 3.11+, Node.js 20+.
 | POST | `/api/v1/evidence/{id}/custody/verify` | Recompute and verify the custody hash chain |
 | GET | `/api/v1/audit` | List audit events for analysts/admins |
 
-## Local blockchain setup
+## Optional local blockchain setup
 
 The contract lives in `contracts/contracts/EvidenceAnchor.sol`. Run a local node and deploy the contract using Hardhat before enabling anchoring. The API expects all three blockchain settings in `.env`:
 
