@@ -1,0 +1,52 @@
+services:
+  - type: web
+    name: ascentintegrity-api
+    runtime: docker
+    region: singapore
+    plan: starter
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    disk:
+      name: ascentintegrity-evidence
+      mountPath: /app/private_storage
+      sizeGB: 10
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ALLOW_DEV_REGISTRATION
+        value: "false"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: ascentintegrity-db
+          property: connectionString
+      - key: STORAGE_ROOT
+        value: /app/private_storage
+      - key: CORS_ORIGINS
+        value: https://ascentintegrity-web.onrender.com
+
+  - type: web
+    name: ascentintegrity-web
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm install --no-audit --no-fund && npm run build
+    staticPublishPath: ./dist
+    autoDeploy: true
+    envVars:
+      - key: VITE_API_URL
+        fromService:
+          type: web
+          name: ascentintegrity-api
+          property: host
+
+databases:
+  - name: ascentintegrity-db
+    databaseName: ascentintegrity
+    user: ascent
+    region: singapore
+    plan: basic-256mb
+    postgresMajorVersion: "16"
