@@ -8,14 +8,14 @@ Cybersecurity-focused evidence integrity platform: secure evidence intake, SHA-2
 
 - React + TypeScript + Vite dashboard with API-backed evidence upload, register and verification results.
 - FastAPI REST API with development registration, password hashing, bearer tokens and role-aware audit access.
-- PostgreSQL models and Alembic initial migration for users, evidence, versions, audit events and blockchain anchors.
+- PostgreSQL models and Alembic migrations for users, evidence, versions, audit events, blockchain anchors, custody history, external checkpoint receipts and signed integrity certificates.
 - SHA-256 digest calculation at intake and re-hashing of private stored files during verification.
 - Accepted chain-of-custody transfers: a current custodian requests transfer, the designated active recipient accepts or declines, and custody changes only on acceptance.
 - Per-evidence append-only custody journal with sequence numbers, canonical event serialization, SHA-256 hash links and a chain-verification endpoint. Ingestion, transfer decisions, verification, anchoring and certificate issuance are journaled.
 - Solidity `EvidenceAnchor` contract and Web3 JSON-RPC integration. Anchoring uses a transaction, waits for a receipt, then reads the contract back.
-- Certificate endpoint refuses issuance unless stored bytes match the intake digest and the configured chain confirms the matching digest.
-- Scheduled S3 Object Lock COMPLIANCE retention of signed custody checkpoints, with immutable object-version receipts and a separate verification job.
-- Initial backend, frontend and contract CI jobs.
+- Persistent Ed25519 integrity certificates: issuance re-hashes stored evidence, is idempotent per evidence digest, supports authenticated revocation, and has public signature/stored-byte verification. Blockchain is optional and its status is recorded separately.
+- Optional scheduled S3-compatible Object Lock COMPLIANCE retention of signed custody checkpoints, gated behind explicit repository configuration; the local MVP does not need cloud credentials.
+- Docker Compose local stack for PostgreSQL, FastAPI and the React frontend served by Nginx, plus backend, frontend, contract and container-build CI jobs.
 
 This is a development scaffold, not a production-ready forensic platform. Review limitations below before using it with real evidence.
 
@@ -94,7 +94,11 @@ For manual development without Docker, start PostgreSQL with `docker compose up 
 | GET | `/api/v1/evidence/{id}` | Read evidence metadata |
 | POST | `/api/v1/evidence/{id}/verify` | Re-hash stored object and check configured anchor |
 | POST | `/api/v1/evidence/{id}/anchor` | Submit digest to configured blockchain contract |
-| GET | `/api/v1/evidence/{id}/certificate` | Issue integrity certificate only when checks pass |
+| POST | `/api/v1/evidence/{id}/certificate` | Issue a persistent Ed25519 certificate after local stored-byte verification |
+| GET | `/api/v1/evidence/{id}/certificate` | Retrieve the certificate for the evidence digest |
+| GET | `/api/v1/public/certificates/{certificate_id}` | Retrieve public certificate and signature data |
+| POST | `/api/v1/public/certificates/{certificate_id}/verify` | Verify signature, stored evidence and optional uploaded file |
+| POST | `/api/v1/certificates/{certificate_id}/revoke` | Revoke a certificate with an authenticated audit and custody event |
 | GET | `/api/v1/custody/transfers/incoming` | List pending transfers awaiting the authenticated user |
 | POST | `/api/v1/evidence/{id}/custody/transfers` | Request custody transfer to an active user |
 | POST | `/api/v1/evidence/{id}/custody/transfers/{transfer_id}/accept` | Recipient accepts and becomes current custodian |
