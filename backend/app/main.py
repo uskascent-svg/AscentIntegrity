@@ -47,6 +47,7 @@ def token(form:OAuth2PasswordRequestForm=Depends(),db:Session=Depends(get_db)):
 def me(user:User=Depends(get_current_user)): return {"id":user.id,"email":user.email,"role":user.role.value}
 @app.post("/api/v1/evidence",status_code=201)
 async def upload(case_reference:str=Form(...),file:UploadFile=File(...),db:Session=Depends(get_db),user:User=Depends(get_current_user)):
+    require_writer(user)
     case_reference=case_reference.strip()
     if not case_reference or len(case_reference)>100: raise HTTPException(422,"case_reference must be 1-100 characters")
     data=await file.read(settings.max_upload_bytes+1)
@@ -95,6 +96,7 @@ def get_evidence(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(ge
     return evidence_out(get_item(evidence_id,db,user))
 @app.post("/api/v1/evidence/{evidence_id}/anchor")
 def anchor_evidence(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
+    require_writer(user)
     item=get_item(evidence_id,db,user)
     if not blockchain_configured():
         raise HTTPException(503,"Blockchain is not configured. Set RPC URL, deployed contract address and signing key.")
@@ -114,6 +116,7 @@ def anchor_evidence(evidence_id:str,db:Session=Depends(get_db),user:User=Depends
     return {"evidence_id":item.id,"sha256":item.sha256,"status":"confirmed","tx_hash":tx_hash,"block_number":block_number,"statement":"The configured chain accepted this digest. This does not prove factual truth or lawful provenance."}
 @app.post("/api/v1/evidence/{evidence_id}/verify")
 def verify(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
+    require_writer(user)
     item=get_item(evidence_id,db,user)
     observed=current_stored_hash(item)
     integrity="VERIFIED" if observed==item.sha256 else "FAILED"
@@ -131,7 +134,7 @@ def verify(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_curr
     return {"evidence_id":item.id,"recorded_sha256":item.sha256,"observed_sha256":observed,"integrity_status":integrity,"blockchain_status":chain,"certificate_status":cert,"statement":"Byte-level integrity checks do not establish factual truth, authorship, lawful collection, or admissibility."}
 def require_writer(user: User) -> None:
     if user.role == UserRole.viewer:
-        raise HTTPException(403, "Read-only role cannot issue or revoke certificates")
+        raise HTTPException(403, "Read-only role cannot modify evidence, custody or certificates")
 
 
 def current_stored_hash(item: Evidence) -> str | None:
@@ -320,6 +323,7 @@ def list_incoming_transfers(db: Session = Depends(get_db),
 def request_custody_transfer(evidence_id: str, payload: TransferIn,
                              db: Session = Depends(get_db),
                              user: User = Depends(get_current_user)):
+    require_writer(user)
     item = db.scalar(select(Evidence).where(Evidence.id == evidence_id).with_for_update())
     if not item or (user.role != UserRole.admin and item.current_custodian_id != user.id):
         raise HTTPException(404, "Evidence not found")
@@ -423,6 +427,7 @@ def get_custody_history(evidence_id: str, db: Session = Depends(get_db),
 @app.post("/api/v1/evidence/{evidence_id}/custody/verify")
 def verify_custody_history(evidence_id: str, db: Session = Depends(get_db),
                            user: User = Depends(get_current_user)):
+    require_writer(user)
     item = get_item(evidence_id,db,user)
     events = list(db.scalars(select(CustodyEvent).where(
         CustodyEvent.evidence_id == item.id).order_by(CustodyEvent.sequence_number.asc())))
@@ -437,6 +442,7 @@ def verify_custody_history(evidence_id: str, db: Session = Depends(get_db),
 @app.get("/api/v1/evidence/{evidence_id}/custody/export")
 def export_signed_custody_checkpoint(evidence_id: str, db: Session = Depends(get_db),
                                      user: User = Depends(get_current_user)):
+    require_writer(user)
     item = get_item(evidence_id, db, user)
     if not settings.custody_signing_private_key:
         raise HTTPException(503, "Signed custody export is not configured. Set CUSTODY_SIGNING_PRIVATE_KEY in the secret manager.")
