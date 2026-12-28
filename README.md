@@ -46,7 +46,7 @@ Ed25519 integrity certificates are independent of blockchain and AWS. To enable 
 
 ```bash
 openssl genpkey -algorithm Ed25519 -out certificate-signing-key.pem
-python -c "from pathlib import Path; print(Path('certificate-signing-key.pem').read_text().replace(chr(10), r'\\n'))"
+python -c "from pathlib import Path; print(Path('certificate-signing-key.pem').read_text().replace(chr(10), r'\n'))"
 ```
 
 Copy the printed PEM value into `CERTIFICATE_SIGNING_PRIVATE_KEY` in your local `.env` file. Keep the key private and back it up securely. The certificate includes the public key so its signature can be verified; independently trusting the issuer identity still requires pinning that public key through a separate trusted channel.
