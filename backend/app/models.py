@@ -16,6 +16,18 @@ class User(Base):
     role: Mapped[UserRole]=mapped_column(Enum(UserRole),default=UserRole.analyst)
     is_active: Mapped[bool]=mapped_column(Boolean,default=True)
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
+class Case(Base):
+    __tablename__="cases"
+    id: Mapped[str]=mapped_column(String(36),primary_key=True,default=lambda:str(uuid.uuid4()))
+    case_number: Mapped[str]=mapped_column(String(100),unique=True,index=True)
+    title: Mapped[str]=mapped_column(String(200))
+    description: Mapped[str]=mapped_column(Text,default="")
+    status: Mapped[str]=mapped_column(String(24),default="open",index=True)
+    priority: Mapped[str]=mapped_column(String(16),default="normal")
+    created_by: Mapped[str]=mapped_column(ForeignKey("users.id"),index=True)
+    assigned_to: Mapped[str|None]=mapped_column(ForeignKey("users.id"),nullable=True,index=True)
+    created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
+    updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow,onupdate=utcnow)
 class Evidence(Base):
     __tablename__="evidence"
     id: Mapped[str]=mapped_column(String(36),primary_key=True,default=lambda:str(uuid.uuid4()))
@@ -27,6 +39,7 @@ class Evidence(Base):
     storage_key: Mapped[str]=mapped_column(String(80),unique=True)
     uploaded_by: Mapped[str]=mapped_column(ForeignKey("users.id"))
     current_custodian_id: Mapped[str]=mapped_column(ForeignKey("users.id"),index=True)
+    case_id: Mapped[str|None]=mapped_column(ForeignKey("cases.id"),nullable=True,index=True)
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
     status: Mapped[str]=mapped_column(String(24),default="stored")
 class EvidenceVersion(Base):
@@ -47,6 +60,8 @@ class AuditEvent(Base):
     resource_type: Mapped[str]=mapped_column(String(80))
     resource_id: Mapped[str|None]=mapped_column(String(36),nullable=True)
     detail: Mapped[str]=mapped_column(Text,default="{}")
+    previous_hash: Mapped[str]=mapped_column(String(64),nullable=False,default="0" * 64)
+    event_hash: Mapped[str]=mapped_column(String(64),unique=True,nullable=False,default="")
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=utcnow)
 class BlockchainAnchor(Base):
     __tablename__="blockchain_anchors"

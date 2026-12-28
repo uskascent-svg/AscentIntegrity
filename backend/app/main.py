@@ -1,23 +1,41 @@
-import hashlib, json, uuid
-from pathlib import Path
+import hashlib
+import json
+import uuid
 from datetime import datetime, timezone
-from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form
+from pathlib import Path
+
+from fastapi import FastAPI, Depends, HTTPException, UploadFile, File, Form, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
-from sqlalchemy import select
+from sqlalchemy import select, text
 from app.config import settings
 from app.db import get_db
-from app.models import User, UserRole, Evidence, EvidenceVersion, AuditEvent, BlockchainAnchor, CustodyEvent, CustodyTransfer, IntegrityCertificate
-from app.security import hash_password, verify_password, create_access_token, get_current_user
+from app.models import User, UserRole, Case, Evidence, EvidenceVersion, AuditEvent, BlockchainAnchor, CustodyEvent, CustodyTransfer, IntegrityCertificate
+from app.security import hash_password, verify_password, needs_rehash, create_access_token, get_current_user
 from app.blockchain import configured as blockchain_configured, anchor_digest, verify_digest
 from pydantic import BaseModel, EmailStr, Field
 from app.custody import append_custody_event, verify_custody_chain
 from app.custody_export import create_signed_checkpoint
 from app.certificates import sign_payload, verify_payload_signature
 from sqlalchemy.exc import IntegrityError
-app=FastAPI(title="AscentIntegrity API",version="0.1.0",description="Evidence integrity verification, not factual-truth certification.")
-app.add_middleware(CORSMiddleware,allow_origins=[x.strip() for x in settings.cors_origins.split(",")],allow_credentials=True,allow_methods=["GET","POST","OPTIONS"],allow_headers=["Authorization","Content-Type"])
+from app.rate_limit import LoginRateLimiter
+from app.audit import append_audit_event, verify_audit_ledger
+
+app=FastAPI(title="AscentIntegrity API",version="0.2.0",description="Evidence integrity verification, not factual-truth certification.")
+app.add_middleware(CORSMiddleware,allow_origins=[x.strip() for x in settings.cors_origins.split(",")],allow_credentials=True,allow_methods=["GET","POST","PATCH","OPTIONS"],allow_headers=["Authorization","Content-Type"])
+login_limiter = LoginRateLimiter(settings.login_max_attempts, settings.login_window_seconds)
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next):
+    request_id = request.headers.get("X-Request-ID") or str(uuid.uuid4())
+    response = await call_next(request)
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    return response
 class RegisterIn(BaseModel):
     email: EmailStr
     password: str
@@ -26,10 +44,29 @@ class TransferIn(BaseModel):
     reason: str = Field(min_length=5, max_length=1000)
 class RevokeCertificateIn(BaseModel):
     reason: str
+class CaseCreate(BaseModel):
+    case_number: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=5000)
+    priority: str = Field(default="normal", pattern="^(low|normal|high|critical)$")
+    assigned_to: str | None = Field(default=None, min_length=36, max_length=36)
+class CaseUpdate(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=5000)
+    status: str | None = Field(default=None, pattern="^(open|in_review|closed|archived)$")
+    priority: str | None = Field(default=None, pattern="^(low|normal|high|critical)$")
+    assigned_to: str | None = Field(default=None, min_length=36, max_length=36)
 def record(db,actor,action,kind,rid,detail=None):
-    db.add(AuditEvent(actor_id=actor,action=action,resource_type=kind,resource_id=rid,detail=json.dumps(detail or {},sort_keys=True)))
+    return append_audit_event(db, actor, action, kind, rid, detail)
 @app.get("/health")
 def health(): return {"status":"ok","service":"ascentintegrity-api"}
+@app.get("/ready")
+def ready(db:Session=Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception as exc:
+        raise HTTPException(503, "Database is not ready") from exc
+    return {"status":"ready","service":"ascentintegrity-api"}
 @app.post("/api/v1/auth/register",status_code=201)
 def register(payload:RegisterIn,db:Session=Depends(get_db)):
     if settings.app_env!="development" or not settings.allow_dev_registration: raise HTTPException(403,"Development registration disabled")
@@ -39,21 +76,91 @@ def register(payload:RegisterIn,db:Session=Depends(get_db)):
     db.add(u);db.flush();record(db,u.id,"user.registered","user",u.id);db.commit()
     return {"id":u.id,"email":u.email,"role":u.role.value}
 @app.post("/api/v1/auth/token")
-def token(form:OAuth2PasswordRequestForm=Depends(),db:Session=Depends(get_db)):
-    u=db.scalar(select(User).where(User.email==form.username.lower()))
-    if not u or not verify_password(form.password,u.password_hash) or not u.is_active: raise HTTPException(401,"Incorrect email or password")
+def token(request:Request, form:OAuth2PasswordRequestForm=Depends(),db:Session=Depends(get_db)):
+    email = form.username.lower().strip()
+    key = f"{request.client.host if request.client else 'unknown'}:{email}"
+    if not login_limiter.allow(key):
+        record(db, None, "auth.login_rate_limited", "user", None, {"email": email})
+        db.commit()
+        raise HTTPException(429, "Too many login attempts. Try again later.")
+    u=db.scalar(select(User).where(User.email==email))
+    if not u or not verify_password(form.password,u.password_hash) or not u.is_active:
+        record(db, None, "auth.login_failed", "user", u.id if u else None, {"email": email})
+        db.commit()
+        raise HTTPException(401,"Incorrect email or password")
+    login_limiter.clear(key)
+    if needs_rehash(u.password_hash):
+        u.password_hash = hash_password(form.password)
+        record(db, u.id, "auth.password_rehashed", "user", u.id, {"algorithm": "argon2id"})
+        db.commit()
+    record(db, u.id, "auth.login_succeeded", "user", u.id, {"algorithm": "argon2id" if u.password_hash.startswith("$argon2") else "bcrypt"})
+    db.commit()
     return {"access_token":create_access_token(u.id),"token_type":"bearer"}
 @app.get("/api/v1/auth/me")
 def me(user:User=Depends(get_current_user)): return {"id":user.id,"email":user.email,"role":user.role.value}
+def case_out(item: Case) -> dict:
+    return {"id": item.id, "case_number": item.case_number, "title": item.title,
+            "description": item.description, "status": item.status, "priority": item.priority,
+            "created_by": item.created_by, "assigned_to": item.assigned_to,
+            "created_at": item.created_at, "updated_at": item.updated_at}
+def can_access_case(item: Case, user: User) -> bool:
+    return user.role == UserRole.admin or item.created_by == user.id or item.assigned_to == user.id
+def get_case(case_id: str, db: Session, user: User) -> Case:
+    item = db.get(Case, case_id)
+    if not item or not can_access_case(item, user):
+        raise HTTPException(404, "Case not found")
+    return item
+@app.post("/api/v1/cases", status_code=201)
+def create_case(payload: CaseCreate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    require_writer(user)
+    if payload.assigned_to:
+        assignee = db.get(User, payload.assigned_to)
+        if not assignee or not assignee.is_active:
+            raise HTTPException(404, "Active assignee not found")
+    item = Case(case_number=payload.case_number.strip(), title=payload.title.strip(),
+                description=payload.description.strip(), priority=payload.priority,
+                created_by=user.id, assigned_to=payload.assigned_to)
+    if not item.case_number or not item.title:
+        raise HTTPException(422, "Case number and title are required")
+    db.add(item)
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(409, "Case number already exists")
+    record(db, user.id, "case.created", "case", item.id, {"case_number": item.case_number})
+    db.commit(); db.refresh(item)
+    return case_out(item)
+@app.get("/api/v1/cases")
+def list_cases(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    query = select(Case).order_by(Case.updated_at.desc()).limit(200)
+    if user.role != UserRole.admin:
+        query = query.where((Case.created_by == user.id) | (Case.assigned_to == user.id))
+    return [case_out(item) for item in db.scalars(query)]
+@app.patch("/api/v1/cases/{case_id}")
+def update_case(case_id: str, payload: CaseUpdate, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    require_writer(user)
+    item = get_case(case_id, db, user)
+    if user.role != UserRole.admin and item.created_by != user.id:
+        raise HTTPException(403, "Only the case owner or an administrator can update a case")
+    if payload.assigned_to:
+        assignee = db.get(User, payload.assigned_to)
+        if not assignee or not assignee.is_active:
+            raise HTTPException(404, "Active assignee not found")
+    for key, value in payload.model_dump(exclude_unset=True).items():
+        setattr(item, key, value.strip() if isinstance(value, str) else value)
+    record(db, user.id, "case.updated", "case", item.id, payload.model_dump(exclude_unset=True))
+    db.commit(); db.refresh(item)
+    return case_out(item)
 @app.post("/api/v1/evidence",status_code=201)
-async def upload(case_reference:str=Form(...),file:UploadFile=File(...),db:Session=Depends(get_db),user:User=Depends(get_current_user)):
+async def upload(case_reference:str=Form(""),case_id:str|None=Form(None),file:UploadFile=File(...),db:Session=Depends(get_db),user:User=Depends(get_current_user)):
     require_writer(user)
     case_reference=case_reference.strip()
+    linked_case = get_case(case_id, db, user) if case_id else None
+    if linked_case:
+        case_reference = linked_case.case_number
     if not case_reference or len(case_reference)>100: raise HTTPException(422,"case_reference must be 1-100 characters")
-    data=await file.read(settings.max_upload_bytes+1)
-    if not data: raise HTTPException(422,"Empty files are not accepted")
-    if len(data)>settings.max_upload_bytes: raise HTTPException(413,"Upload exceeds configured size limit")
-    digest=hashlib.sha256(data).hexdigest();key=uuid.uuid4().hex
+    key=uuid.uuid4().hex
     root=Path(settings.storage_root).resolve();root.mkdir(parents=True,exist_ok=True)
     storage_path = root / key
     storage_created = False
@@ -61,12 +168,21 @@ async def upload(case_reference:str=Form(...),file:UploadFile=File(...),db:Sessi
     try:
         with storage_path.open("xb") as out:
             storage_created = True
-            out.write(data)
-        item=Evidence(case_reference=case_reference,filename=Path(file.filename or "evidence.bin").name[:255],media_type=(file.content_type or "application/octet-stream")[:150],byte_size=len(data),sha256=digest,storage_key=key,uploaded_by=user.id,current_custodian_id=user.id)
+            digest_hasher = hashlib.sha256()
+            byte_size = 0
+            while chunk := await file.read(1024 * 1024):
+                byte_size += len(chunk)
+                if byte_size > settings.max_upload_bytes:
+                    raise HTTPException(413,"Upload exceeds configured size limit")
+                digest_hasher.update(chunk)
+                out.write(chunk)
+        if byte_size == 0: raise HTTPException(422,"Empty files are not accepted")
+        digest=digest_hasher.hexdigest()
+        item=Evidence(case_reference=case_reference,case_id=linked_case.id if linked_case else None,filename=Path(file.filename or "evidence.bin").name[:255],media_type=(file.content_type or "application/octet-stream")[:150],byte_size=byte_size,sha256=digest,storage_key=key,uploaded_by=user.id,current_custodian_id=user.id)
         db.add(item);db.flush()
-        db.add(EvidenceVersion(evidence_id=item.id,version_number=1,sha256=digest,byte_size=len(data),storage_key=key,created_by=user.id))
-        record(db,user.id,"evidence.ingested","evidence",item.id,{"sha256":digest,"byte_size":len(data)})
-        append_custody_event(db,evidence_id=item.id,action="EVIDENCE_INGESTED",actor_id=user.id,to_custodian_id=user.id,detail={"sha256":digest,"byte_size":len(data),"filename":item.filename})
+        db.add(EvidenceVersion(evidence_id=item.id,version_number=1,sha256=digest,byte_size=byte_size,storage_key=key,created_by=user.id))
+        record(db,user.id,"evidence.ingested","evidence",item.id,{"sha256":digest,"byte_size":byte_size})
+        append_custody_event(db,evidence_id=item.id,action="EVIDENCE_INGESTED",actor_id=user.id,to_custodian_id=user.id,detail={"sha256":digest,"byte_size":byte_size,"filename":item.filename})
         db.commit()
         committed = True
         db.refresh(item)
@@ -77,18 +193,19 @@ async def upload(case_reference:str=Form(...),file:UploadFile=File(...),db:Sessi
             storage_path.unlink(missing_ok=True)
         raise
 def evidence_out(i):
-    return {"id":i.id,"case_reference":i.case_reference,"filename":i.filename,"media_type":i.media_type,"byte_size":i.byte_size,"sha256":i.sha256,"status":i.status,"created_at":i.created_at}
+    return {"id":i.id,"case_id":i.case_id,"case_reference":i.case_reference,"filename":i.filename,"media_type":i.media_type,"byte_size":i.byte_size,"sha256":i.sha256,"status":i.status,"created_at":i.created_at}
 @app.get("/api/v1/evidence")
 def list_evidence(db:Session=Depends(get_db),user:User=Depends(get_current_user)):
     query=select(Evidence).order_by(Evidence.created_at.desc()).limit(200)
     if user.role != UserRole.admin:
-        query=query.where(Evidence.current_custodian_id==user.id)
+        query=query.where((Evidence.current_custodian_id==user.id) | (Evidence.case_id.in_(select(Case.id).where((Case.created_by==user.id) | (Case.assigned_to==user.id)))))
     return [evidence_out(i) for i in db.scalars(query)]
 def get_item(eid,db,user):
     item=db.get(Evidence,eid)
     # Evidence is private to its uploader. Only administrators can access
     # records across users. Return 404 for out-of-scope IDs to avoid disclosure.
-    if not item or (user.role != UserRole.admin and item.current_custodian_id != user.id):
+    case_id = getattr(item, "case_id", None) if item else None
+    if not item or (user.role != UserRole.admin and item.current_custodian_id != user.id and (not case_id or not db.scalar(select(Case.id).where(Case.id == case_id, (Case.created_by == user.id) | (Case.assigned_to == user.id))))):
         raise HTTPException(404,"Evidence not found")
     return item
 @app.get("/api/v1/evidence/{evidence_id}")
@@ -119,7 +236,14 @@ def verify(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_curr
     require_writer(user)
     item=get_item(evidence_id,db,user)
     observed=current_stored_hash(item)
-    integrity="VERIFIED" if observed==item.sha256 else "FAILED"
+    if observed is None:
+        integrity = "MISSING"
+    elif observed != item.sha256:
+        integrity = "TAMPERED"
+    elif (Path(settings.storage_root) / item.storage_key).stat().st_size != item.byte_size:
+        integrity = "TAMPERED"
+    else:
+        integrity = "VERIFIED"
     anchor=db.scalar(select(BlockchainAnchor).where(BlockchainAnchor.evidence_id==item.id).order_by(BlockchainAnchor.created_at.desc()))
     chain="not_configured"
     if blockchain_configured() and anchor:
@@ -142,7 +266,7 @@ def verify(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_curr
     record(db,user.id,"evidence.verified","evidence",item.id,{"integrity":integrity,"blockchain":chain})
     append_custody_event(db,evidence_id=item.id,action="INTEGRITY_VERIFIED",actor_id=user.id,from_custodian_id=item.current_custodian_id,to_custodian_id=item.current_custodian_id,detail={"integrity":integrity,"blockchain":chain,"observed_sha256":observed})
     db.commit()
-    return {"evidence_id":item.id,"recorded_sha256":item.sha256,"observed_sha256":observed,"integrity_status":integrity,"blockchain_status":chain,"certificate_status":cert,"statement":"Byte-level integrity checks do not establish factual truth, authorship, lawful collection, or admissibility."}
+    return {"evidence_id":item.id,"recorded_sha256":item.sha256,"observed_sha256":observed,"observed_size":Path(settings.storage_root, item.storage_key).stat().st_size if observed is not None else None,"recorded_size":item.byte_size,"integrity_status":integrity,"blockchain_status":chain,"certificate_status":cert,"statement":"Byte-level integrity checks do not establish factual truth, authorship, lawful collection, or admissibility."}
 def require_writer(user: User) -> None:
     if user.role == UserRole.viewer:
         raise HTTPException(403, "Read-only role cannot modify evidence, custody or certificates")
@@ -293,13 +417,18 @@ async def verify_public_certificate(certificate_id: str, file: UploadFile | None
     observed = current_stored_hash(item) if item is not None else None
     submitted_hash = None
     if file is not None:
-        data = await file.read(settings.max_upload_bytes + 1)
+        submitted_hasher = hashlib.sha256()
+        submitted_size = 0
+        while chunk := await file.read(1024 * 1024):
+            submitted_size += len(chunk)
+            if submitted_size > settings.max_upload_bytes:
+                await file.close()
+                raise HTTPException(413, "Upload exceeds configured size limit")
+            submitted_hasher.update(chunk)
         await file.close()
-        if not data:
+        if submitted_size == 0:
             raise HTTPException(422, "Empty files are not accepted")
-        if len(data) > settings.max_upload_bytes:
-            raise HTTPException(413, "Upload exceeds configured size limit")
-        submitted_hash = hashlib.sha256(data).hexdigest()
+        submitted_hash = submitted_hasher.hexdigest()
     if certificate.status == "REVOKED":
         status = "REVOKED"
     elif not signature_valid or observed != certificate.sha256:
@@ -516,4 +645,14 @@ def audit(limit:int=100,db:Session=Depends(get_db),user:User=Depends(get_current
     query=select(AuditEvent).order_by(AuditEvent.created_at.desc()).limit(max(1,min(limit,500)))
     if user.role != UserRole.admin:
         query=query.where(AuditEvent.actor_id==user.id)
-    return [{"id":e.id,"actor_id":e.actor_id,"action":e.action,"resource_type":e.resource_type,"resource_id":e.resource_id,"detail":e.detail,"created_at":e.created_at} for e in db.scalars(query)]
+    return [{"id":e.id,"actor_id":e.actor_id,"action":e.action,"resource_type":e.resource_type,"resource_id":e.resource_id,"detail":e.detail,"previous_hash":e.previous_hash,"event_hash":e.event_hash,"created_at":e.created_at} for e in db.scalars(query)]
+
+@app.get("/api/v1/audit/verify")
+def verify_audit(db:Session=Depends(get_db),user:User=Depends(get_current_user)):
+    if user.role != UserRole.admin:
+        raise HTTPException(403, "Only administrators can verify the global audit ledger")
+    events = list(db.scalars(select(AuditEvent).order_by(AuditEvent.created_at.asc(), AuditEvent.id.asc())))
+    result = verify_audit_ledger(events)
+    record(db, user.id, "audit.ledger_verified", "audit", None, result)
+    db.commit()
+    return {**result, "statement": "This checks the stored audit hash chain. It cannot prevent a privileged database operator from rewriting every record and recomputing the chain."}

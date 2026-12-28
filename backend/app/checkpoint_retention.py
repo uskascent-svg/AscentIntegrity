@@ -12,7 +12,8 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.custody import verify_custody_chain
 from app.custody_export import create_signed_checkpoint, verify_signed_checkpoint
-from app.models import AuditEvent, CustodyCheckpointRetention, CustodyEvent, Evidence
+from app.audit import append_audit_event
+from app.models import CustodyCheckpointRetention, CustodyEvent, Evidence
 
 
 def _utc(value):
@@ -165,13 +166,9 @@ def retain_checkpoint(db: Session, evidence: Evidence, client=None):
         retention_mode="COMPLIANCE", retain_until=retain_until, status="retained",
     )
     db.add(record)
-    db.add(AuditEvent(
-        actor_id=None, action="custody.checkpoint.retained", resource_type="evidence",
-        resource_id=evidence.id,
-        detail=json.dumps({"head_hash": integrity["head_hash"], "object_key": key,
-                           "object_version_id": version_id, "retain_until": retain_until.isoformat()},
-                          sort_keys=True),
-    ))
+    append_audit_event(db, None, "custody.checkpoint.retained", "evidence", evidence.id,
+                       {"head_hash": integrity["head_hash"], "object_key": key,
+                        "object_version_id": version_id, "retain_until": retain_until.isoformat()})
     db.commit()
     return {"status": "retained", "record_id": record.id, "object_key": key,
             "version_id": version_id, "head_hash": integrity["head_hash"],
@@ -186,11 +183,8 @@ def retain_all_checkpoints(db: Session, client=None):
             results.append({"evidence_id": evidence.id, **retain_checkpoint(db, evidence, client)})
         except Exception as exc:
             db.rollback()
-            db.add(AuditEvent(
-                actor_id=None, action="custody.checkpoint.retention_failed",
-                resource_type="evidence", resource_id=evidence.id,
-                detail=json.dumps({"error": str(exc)[:1000]}, sort_keys=True),
-            ))
+            append_audit_event(db, None, "custody.checkpoint.retention_failed", "evidence", evidence.id,
+                               {"error": str(exc)[:1000]})
             db.commit()
             results.append({"evidence_id": evidence.id, "status": "failed",
                             "error": str(exc)[:500]})
@@ -216,12 +210,9 @@ def verify_retained_checkpoint(db: Session, record: CustodyCheckpointRetention, 
         record.status = "verified"
         record.last_verified_at = datetime.now(timezone.utc)
         record.last_error = None
-        db.add(AuditEvent(
-            actor_id=None, action="custody.checkpoint.verified", resource_type="evidence",
-            resource_id=record.evidence_id,
-            detail=json.dumps({"head_hash": record.head_hash, "object_key": record.object_key,
-                               "verified_at": record.last_verified_at.isoformat()}, sort_keys=True),
-        ))
+        append_audit_event(db, None, "custody.checkpoint.verified", "evidence", record.evidence_id,
+                           {"head_hash": record.head_hash, "object_key": record.object_key,
+                            "verified_at": record.last_verified_at.isoformat()})
         db.commit()
         return {"record_id": record.id, "status": "verified", "head_hash": record.head_hash}
     except Exception as exc:

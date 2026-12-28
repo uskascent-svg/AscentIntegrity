@@ -7,7 +7,7 @@ services:
     rootDir: backend
     dockerfilePath: ./Dockerfile
     dockerContext: .
-    healthCheckPath: /health
+    healthCheckPath: /ready
     autoDeploy: true
     envVars:
       - key: APP_ENV
@@ -22,6 +22,12 @@ services:
           property: connectionString
       - key: STORAGE_ROOT
         value: /tmp/ascentintegrity-evidence
+      - key: MAX_UPLOAD_BYTES
+        value: "15728640"
+      - key: LOGIN_MAX_ATTEMPTS
+        value: "5"
+      - key: LOGIN_WINDOW_SECONDS
+        value: "900"
       - key: CORS_ORIGINS
         value: https://ascentintegrity-web.onrender.com
 
@@ -35,6 +41,20 @@ services:
     envVars:
       - key: VITE_API_URL
         value: https://ascentintegrity-api.onrender.com
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    headers:
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: Referrer-Policy
+        value: strict-origin-when-cross-origin
 
 databases:
   - name: ascentintegrity-db

@@ -7,5 +7,10 @@ node_modules/
 dist/
 .pytest_cache/
 .coverage
+*.egg-info/
+*.tsbuildinfo
+contracts/artifacts/
+contracts/cache/
+contracts/typechain-types/
 certificate-signing-key.pem
 custody-signing-key.pem

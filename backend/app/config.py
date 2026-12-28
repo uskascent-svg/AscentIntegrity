@@ -8,9 +8,11 @@ class Settings(BaseSettings):
     app_env: str = "development"
     app_name: str = "AscentIntegrity"
     secret_key: str = "unsafe-development-secret-change-before-use"
-    database_url: str = "postgresql+psycopg://ascent:change-me@localhost:5432/ascentintegrity"
+    database_url: str = "postgresql+psycopg://ascent:replace-with-a-unique-local-password@localhost:5432/ascentintegrity"
     storage_root: str = "./private_storage"
     max_upload_bytes: int = 15 * 1024 * 1024
+    login_max_attempts: int = 5
+    login_window_seconds: int = 900
     allow_dev_registration: bool = True
     cors_origins: str = "http://localhost:5173"
     blockchain_rpc_url: str = ""
@@ -34,6 +36,10 @@ class Settings(BaseSettings):
     def validate_security_settings(self):
         if len(self.secret_key) < 32:
             raise ValueError("SECRET_KEY must contain at least 32 characters")
+        if self.max_upload_bytes < 1 or self.max_upload_bytes > 1024 * 1024 * 1024:
+            raise ValueError("MAX_UPLOAD_BYTES must be between 1 byte and 1 GiB")
+        if self.login_max_attempts < 1 or self.login_window_seconds < 1:
+            raise ValueError("Login rate-limit settings must be positive")
         if self.app_env.lower() == "production":
             if self.secret_key == "unsafe-development-secret-change-before-use":
                 raise ValueError("Production requires a unique, randomly generated SECRET_KEY")
