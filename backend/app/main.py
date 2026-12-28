@@ -8,12 +8,14 @@ from sqlalchemy.orm import Session
 from sqlalchemy import select
 from app.config import settings
 from app.db import get_db
-from app.models import User, UserRole, Evidence, EvidenceVersion, AuditEvent, BlockchainAnchor, CustodyEvent, CustodyTransfer
+from app.models import User, UserRole, Evidence, EvidenceVersion, AuditEvent, BlockchainAnchor, CustodyEvent, CustodyTransfer, IntegrityCertificate
 from app.security import hash_password, verify_password, create_access_token, get_current_user
 from app.blockchain import configured as blockchain_configured, anchor_digest, verify_digest
 from pydantic import BaseModel, EmailStr, Field
 from app.custody import append_custody_event, verify_custody_chain
 from app.custody_export import create_signed_checkpoint
+from app.certificates import sign_payload, verify_payload_signature
+from sqlalchemy.exc import IntegrityError
 app=FastAPI(title="AscentIntegrity API",version="0.1.0",description="Evidence integrity verification, not factual-truth certification.")
 app.add_middleware(CORSMiddleware,allow_origins=[x.strip() for x in settings.cors_origins.split(",")],allow_credentials=True,allow_methods=["GET","POST","OPTIONS"],allow_headers=["Authorization","Content-Type"])
 class RegisterIn(BaseModel):
@@ -112,24 +114,179 @@ def verify(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_curr
     append_custody_event(db,evidence_id=item.id,action="INTEGRITY_VERIFIED",actor_id=user.id,from_custodian_id=item.current_custodian_id,to_custodian_id=item.current_custodian_id,detail={"integrity":integrity,"blockchain":chain,"observed_sha256":observed})
     db.commit()
     return {"evidence_id":item.id,"recorded_sha256":item.sha256,"observed_sha256":observed,"integrity_status":integrity,"blockchain_status":chain,"certificate_status":cert,"statement":"Byte-level integrity checks do not establish factual truth, authorship, lawful collection, or admissibility."}
+def require_writer(user: User) -> None:
+    if user.role == UserRole.viewer:
+        raise HTTPException(403, "Read-only role cannot issue or revoke certificates")
+
+
+def current_stored_hash(item: Evidence) -> str | None:
+    root = Path(settings.storage_root).resolve()
+    path = (root / item.storage_key).resolve()
+    if path.parent != root or not path.is_file():
+        return None
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def certificate_out(certificate: IntegrityCertificate) -> dict:
+    payload = json.loads(certificate.payload_json)
+    return {
+        "payload": payload,
+        "signature": certificate.signature,
+        "signature_algorithm": certificate.signature_algorithm,
+        "signing_key_id": certificate.signing_key_id,
+        "public_key_pem": certificate.public_key_pem,
+        "signature_valid": verify_payload_signature(payload, certificate.signature, certificate.public_key_pem),
+        "revocation": {"status": certificate.status, "revoked_at": certificate.revoked_at, "reason": certificate.revocation_reason},
+    }
+
+
 @app.get("/api/v1/evidence/{evidence_id}/certificate")
-def certificate(evidence_id:str,db:Session=Depends(get_db),user:User=Depends(get_current_user)):
-    item=get_item(evidence_id,db,user);path=Path(settings.storage_root).resolve()/item.storage_key
-    observed=hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
-    anchor=db.scalar(select(BlockchainAnchor).where(BlockchainAnchor.evidence_id==item.id).order_by(BlockchainAnchor.created_at.desc()))
-    chain="not_configured"
-    if blockchain_configured() and anchor:
+def get_certificate(evidence_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    item = get_item(evidence_id, db, user)
+    certificate = db.scalar(select(IntegrityCertificate).where(
+        IntegrityCertificate.evidence_id == item.id, IntegrityCertificate.sha256 == item.sha256
+    ).order_by(IntegrityCertificate.created_at.desc()))
+    if certificate is None:
+        raise HTTPException(404, "No certificate has been issued for this evidence version")
+    return certificate_out(certificate)
+
+
+@app.post("/api/v1/evidence/{evidence_id}/certificate", status_code=201)
+def issue_certificate(evidence_id: str, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    require_writer(user)
+    item = get_item(evidence_id, db, user)
+    if current_stored_hash(item) != item.sha256:
+        raise HTTPException(409, "Certificate unavailable: stored evidence integrity verification failed")
+    existing = db.scalar(select(IntegrityCertificate).where(
+        IntegrityCertificate.evidence_id == item.id, IntegrityCertificate.sha256 == item.sha256
+    ))
+    if existing is not None:
+        if existing.status == "REVOKED":
+            raise HTTPException(409, "This certificate was revoked; a new evidence version is required")
+        return certificate_out(existing)
+    anchor = db.scalar(select(BlockchainAnchor).where(BlockchainAnchor.evidence_id == item.id).order_by(BlockchainAnchor.created_at.desc()))
+    blockchain_status = "not_configured"
+    if blockchain_configured() and anchor is not None:
         try:
-            chain="confirmed" if verify_digest(item.id,anchor.sha256) and anchor.sha256==item.sha256 else "failed"
+            blockchain_status = "confirmed" if anchor.sha256 == item.sha256 and verify_digest(item.id, anchor.sha256) else "failed"
         except Exception:
-            chain="unavailable"
-    if observed!=item.sha256: raise HTTPException(409,"Certificate unavailable: integrity verification failed")
-    if chain!="confirmed": raise HTTPException(409,f"Certificate unavailable: blockchain verification status is {chain}")
-    now=datetime.now(timezone.utc);cid=str(uuid.uuid4())
-    record(db,user.id,"certificate.issued","evidence",item.id,{"sha256":item.sha256})
-    append_custody_event(db,evidence_id=item.id,action="CERTIFICATE_ISSUED",actor_id=user.id,from_custodian_id=item.current_custodian_id,to_custodian_id=item.current_custodian_id,detail={"sha256":item.sha256,"certificate_id":cid})
+            blockchain_status = "unavailable"
+    issued_at = datetime.now(timezone.utc)
+    certificate_id = str(uuid.uuid4())
+    payload = {
+        "certificate_id": certificate_id, "schema_version": 1, "product": "AscentIntegrity",
+        "certificate_type": "document_integrity", "evidence_id": item.id, "sha256": item.sha256,
+        "issuer_id": user.id, "issued_at": issued_at.isoformat(), "status": "ISSUED",
+        "blockchain": {"status": blockchain_status, "transaction_hash": anchor.tx_hash if anchor else None,
+                       "block_number": anchor.block_number if anchor else None, "digest": anchor.sha256 if anchor else None},
+        "statement": "Stored bytes matched the recorded SHA-256 digest at issuance. This certificate does not prove factual truth, authorship, lawful collection, or legal admissibility."
+    }
+    try:
+        signature, public_key_pem, key_id = sign_payload(payload)
+    except Exception as exc:
+        raise HTTPException(503, "Certificate signing is unavailable. Configure CERTIFICATE_SIGNING_PRIVATE_KEY.") from exc
+    if not verify_payload_signature(payload, signature, public_key_pem):
+        raise HTTPException(500, "Certificate signature self-check failed")
+    certificate = IntegrityCertificate(
+        id=certificate_id, evidence_id=item.id, sha256=item.sha256, issuer_id=user.id, schema_version=1,
+        payload_json=json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False),
+        signature=signature, signature_algorithm="Ed25519", signing_key_id=key_id,
+        public_key_pem=public_key_pem, status="ISSUED", created_at=issued_at,
+    )
+    db.add(certificate)
+    record(db, user.id, "certificate.issued", "certificate", certificate_id,
+           {"evidence_id": item.id, "sha256": item.sha256, "signing_key_id": key_id})
+    append_custody_event(db, evidence_id=item.id, action="CERTIFICATE_ISSUED", actor_id=user.id,
+        from_custodian_id=item.current_custodian_id, to_custodian_id=item.current_custodian_id,
+        detail={"certificate_id": certificate_id, "sha256": item.sha256})
+    try:
+        db.commit()
+        db.refresh(certificate)
+    except IntegrityError:
+        db.rollback()
+        existing = db.scalar(select(IntegrityCertificate).where(
+            IntegrityCertificate.evidence_id == item.id, IntegrityCertificate.sha256 == item.sha256
+        ))
+        if existing is None:
+            raise HTTPException(409, "Certificate issuance conflicted; retry safely")
+        return certificate_out(existing)
+    return certificate_out(certificate)
+
+
+@app.post("/api/v1/certificates/{certificate_id}/revoke")
+def revoke_certificate(certificate_id: str, payload: RevokeCertificateIn,
+                       db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    require_writer(user)
+    reason = payload.reason.strip()
+    if not reason or len(reason) > 500:
+        raise HTTPException(422, "Revocation reason must be 1-500 characters")
+    certificate = db.get(IntegrityCertificate, certificate_id)
+    if certificate is None:
+        raise HTTPException(404, "Certificate not found")
+    item = get_item(certificate.evidence_id, db, user)
+    if certificate.issuer_id != user.id and user.role != UserRole.admin:
+        raise HTTPException(403, "Only the issuing user or an administrator can revoke this certificate")
+    if certificate.status != "REVOKED":
+        certificate.status = "REVOKED"
+        certificate.revoked_at = datetime.now(timezone.utc)
+        certificate.revocation_reason = reason
+        record(db, user.id, "certificate.revoked", "certificate", certificate.id,
+               {"evidence_id": item.id, "reason": reason})
+        append_custody_event(db, evidence_id=item.id, action="CERTIFICATE_REVOKED", actor_id=user.id,
+            from_custodian_id=item.current_custodian_id, to_custodian_id=item.current_custodian_id,
+            reason=reason, detail={"certificate_id": certificate.id})
+        db.commit()
+        db.refresh(certificate)
+    return certificate_out(certificate)
+
+
+@app.get("/api/v1/public/certificates/{certificate_id}")
+def get_public_certificate(certificate_id: str, db: Session = Depends(get_db)):
+    certificate = db.get(IntegrityCertificate, certificate_id)
+    if certificate is None:
+        raise HTTPException(404, "Certificate not found")
+    return certificate_out(certificate)
+
+
+@app.post("/api/v1/public/certificates/{certificate_id}/verify")
+async def verify_public_certificate(certificate_id: str, file: UploadFile | None = File(default=None),
+                                    db: Session = Depends(get_db)):
+    certificate = db.get(IntegrityCertificate, certificate_id)
+    if certificate is None:
+        raise HTTPException(404, "Certificate not found")
+    payload = json.loads(certificate.payload_json)
+    signature_valid = verify_payload_signature(payload, certificate.signature, certificate.public_key_pem)
+    item = db.get(Evidence, certificate.evidence_id)
+    observed = current_stored_hash(item) if item is not None else None
+    submitted_hash = None
+    if file is not None:
+        data = await file.read(settings.max_upload_bytes + 1)
+        await file.close()
+        if not data:
+            raise HTTPException(422, "Empty files are not accepted")
+        if len(data) > settings.max_upload_bytes:
+            raise HTTPException(413, "Upload exceeds configured size limit")
+        submitted_hash = hashlib.sha256(data).hexdigest()
+    if certificate.status == "REVOKED":
+        status = "REVOKED"
+    elif not signature_valid or observed != certificate.sha256:
+        status = "INVALID" if observed is not None else "UNVERIFIABLE"
+    elif submitted_hash is not None and submitted_hash != certificate.sha256:
+        status = "DOCUMENT_MISMATCH"
+    else:
+        status = "VERIFIED"
+    record(db, None, "certificate.public_verification", "certificate", certificate.id,
+           {"status": status, "document_supplied": submitted_hash is not None})
     db.commit()
-    return {"certificate_id":cid,"evidence_id":item.id,"sha256":item.sha256,"issued_at":now,"status":"VERIFIED","statement":"Integrity checks passed for this evidence version at issuance time. This is not factual-truth certification.","checks":{"sha256":"passed","stored_object":"matched","blockchain_anchor":"confirmed"}}
+    return {"certificate_id": certificate.id, "status": status, "signature_valid": signature_valid,
+            "stored_document_integrity": "matched" if observed == certificate.sha256 else "unavailable_or_mismatched",
+            "blockchain_status": payload.get("blockchain", {}).get("status", "not_configured"),
+            "submitted_document_match": submitted_hash == certificate.sha256 if submitted_hash is not None else None,
+            "statement": "VERIFIED means the Ed25519 signature and stored evidence digest passed. This does not establish factual truth or legal validity. Trust the issuer key through a separate channel."}
 
 
 @app.get("/api/v1/custody/transfers/incoming")
