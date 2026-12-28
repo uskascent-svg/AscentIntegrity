@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     blockchain_rpc_url: str = ""
     blockchain_contract_address: str = ""
     blockchain_private_key: str = ""
+    certificate_signing_private_key: str = ""
+    certificate_signing_key_id: str = "ascent-dev-ed25519-1"
     custody_signing_private_key: str = ""  # Base64-encoded 32-byte Ed25519 seed; keep in a secret manager.
     custody_signing_public_key: str = ""  # Independently distributed base64 Ed25519 public key.
     checkpoint_retention_enabled: bool = False
