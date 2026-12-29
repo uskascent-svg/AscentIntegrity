@@ -155,6 +155,10 @@ python -m scripts.verify_retained_checkpoints
 
 Schedule retention and verification separately. Both commands return a non-zero exit code when any evidence item fails. The application does not provision the cloud bucket, IAM role, scheduler, or alerting; those deployment steps must be completed and tested in the target account.
 
+## Documentation
+
+See the [documentation index](docs/README.md) for the security architecture, checkpoint verification, CI validation, deployment and external retention guides.
+
 ## Security and known limitations
 
 - Development registration must be disabled outside local development.
